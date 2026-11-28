@@ -1,0 +1,8 @@
+# Changelog
+
+## YYYY-MM-DD Version Update Name
+
+## 2026-11-28 1.0.0 Initial initialization code for all Graphics APIs
+
+- Created the repo
+- Added code to do some global initialization across all supported graphics APIs and calls to separate graphics backend initialization

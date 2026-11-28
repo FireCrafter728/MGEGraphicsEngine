@@ -1,0 +1,7 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
+  <Project Path="MGEGraphicsEngine/MGEGraphicsEngine.vcxproj" Id="d9d4c16f-e2ed-48e7-bbee-aeb35ae788bd" />
+</Solution>
