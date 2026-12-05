@@ -39,13 +39,16 @@
     <ClInclude Include="Private\Backends\DirectX12Backend.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="Private\glad\gl.h">
+    <ClInclude Include="Include\glad\gl.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="Private\glad\wgl.h">
+    <ClInclude Include="Include\glad\wgl.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="Private\KHR\khrplatform.h">
+    <ClInclude Include="Include\KHR\khrplatform.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="Private\Resources\MGEResources.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>
@@ -74,5 +77,16 @@
     <ClCompile Include="Source\glad\wgl.c">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="Source\MGE\DllProcedures.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="Source\VMA\VmaImpl.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="Private\Resources\MGE.rc">
+      <Filter>Resource Files</Filter>
+    </ResourceCompile>
   </ItemGroup>
 </Project>

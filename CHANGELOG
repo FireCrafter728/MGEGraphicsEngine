@@ -6,3 +6,22 @@
 
 - Created the repo
 - Added code to do some global initialization across all supported graphics APIs and calls to separate graphics backend initialization
+
+## 2026-12-05 1.0.1 Basic rendering implemnetation
+
+- Added functions to all Graphics APIs:
+- `InitializeBackend` and `ReleaseBackend`
+- `BeginCommandBuffer` and `BeginFrame`
+- `Present`
+- `ClearScreen` and `ClearDepthBuffer`
+
+- Now Graphics APIs support versions:
+- **OpenGL**: `3.0-3.3` and `4.0-4.6`
+- **DirectX11**: FL `11_0`, `11_1`, `12_0` and `12_1`
+- **DirectX12**: FL `11_0`, `11_1`, `12_0`, `12_1` and `12_2`
+- **Vulkan**: `1.0-1.4`
+
+- Added support for Window APIs:
+- **Win32** Window API
+
+- Added a testing application, **MGE-TESTS**, used for testing the MGE Graphics Engine

@@ -3,5 +3,8 @@
     <Platform Name="x64" />
     <Platform Name="x86" />
   </Configurations>
+  <Project Path="MGE-Tests/MGE-Tests.vcxproj" Id="fd59da40-0c55-4587-84c5-58a4a6956fb1">
+    <BuildDependency Project="MGEGraphicsEngine/MGEGraphicsEngine.vcxproj" />
+  </Project>
   <Project Path="MGEGraphicsEngine/MGEGraphicsEngine.vcxproj" Id="d9d4c16f-e2ed-48e7-bbee-aeb35ae788bd" />
 </Solution>

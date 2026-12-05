@@ -19,9 +19,9 @@
     </ProjectConfiguration>
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="Private\glad\gl.h" />
-    <ClInclude Include="Private\glad\wgl.h" />
-    <ClInclude Include="Private\KHR\khrplatform.h" />
+    <ClInclude Include="Include\glad\gl.h" />
+    <ClInclude Include="Include\glad\wgl.h" />
+    <ClInclude Include="Include\KHR\khrplatform.h" />
     <ClInclude Include="Include\MGE\Base.hpp" />
     <ClInclude Include="Include\MGE\MGEEngine.hpp" />
     <ClInclude Include="Include\MGE\Types.hpp" />
@@ -30,6 +30,7 @@
     <ClInclude Include="Private\Backends\OpenGLBackend.hpp" />
     <ClInclude Include="Private\pch.hpp" />
     <ClInclude Include="Private\Backends\VulkanBackend.hpp" />
+    <ClInclude Include="Private\Resources\MGEResources.hpp" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="Source\glad\gl.c">
@@ -52,11 +53,16 @@
     <ClCompile Include="Source\Backends\DirectX12Backend.cpp" />
     <ClCompile Include="Source\Backends\OpenGLBackend.cpp" />
     <ClCompile Include="Source\Backends\VulkanBackend.cpp" />
+    <ClCompile Include="Source\MGE\DllProcedures.cpp" />
     <ClCompile Include="Source\MGE\MGEEngine.cpp" />
     <ClCompile Include="Source\pch.cpp">
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Create</PrecompiledHeader>
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">Create</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="Source\VMA\VmaImpl.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="Private\Resources\MGE.rc" />
   </ItemGroup>
   <PropertyGroup Label="Globals">
     <VCProjectVersion>18.0</VCProjectVersion>
@@ -111,12 +117,12 @@
   </ImportGroup>
   <PropertyGroup Label="UserMacros" />
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
-    <OutDir>..\..\output</OutDir>
+    <OutDir>..\..\output\</OutDir>
     <IncludePath>Include\;.\;$(VULKAN_SDK)\Include</IncludePath>
     <TargetName>$(ProjectName)-d</TargetName>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
-    <OutDir>..\..\output</OutDir>
+    <OutDir>..\..\output\</OutDir>
     <IncludePath>Include\;.\;$(VULKAN_SDK)\Include</IncludePath>
     <LinkIncremental>false</LinkIncremental>
   </PropertyGroup>
@@ -179,7 +185,7 @@
       <ProgramDatabaseFile>$(IntDir)$(TargetName).pdb</ProgramDatabaseFile>
       <AdditionalLibraryDirectories>$(VULKAN_SDK)\Lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
       <AdditionalDependencies>opengl32.lib;d3d12.lib;d3d11.lib;dxgi.lib;vulkan-1.lib;dxcompiler.lib;%(AdditionalDependencies)</AdditionalDependencies>
-      <LinkTimeCodeGeneration>UseFastLinkTimeCodeGeneration</LinkTimeCodeGeneration>
+      <LinkTimeCodeGeneration>Default</LinkTimeCodeGeneration>
     </Link>
     <Manifest>
       <EnableSegmentHeap>true</EnableSegmentHeap>

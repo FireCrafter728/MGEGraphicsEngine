@@ -2,12 +2,446 @@
 
 using namespace MGE;
 
+DXGI_FORMAT ConvertMGEFormatToDXGIFormat(MGE::MGE_FORMAT format);
+
+#pragma region DirectX11 Initialization
+
 MGE_STATUS DirectX11Backend::InitializeBackend(GraphicsDevice* device)
 {
+	//
+	// Create D3D11 Device
+	//
+
+	// If debug layers are enabled, add the debug flag to the device flags
+	UINT deviceFlags = 0;
+	if (device->debugLayers)
+	{
+		deviceFlags |= D3D11_CREATE_DEVICE_DEBUG;
+	}
+
+	//
+	// Select the feature level
+	// Start with the preferred feature level specified in device->APIMajor/MinorVersion
+	// If not supported, choose a lower level and report a warning
+	//
+
+	D3D_FEATURE_LEVEL featureLevels[4] = {};
+	UINT featureLevelCount = 0;
+
+	switch (device->APIMajorVersion)
+	{
+	case 11:
+	{
+		switch (device->APIMinorVersion)
+		{
+		case 0:
+		{
+			featureLevels[0] = D3D_FEATURE_LEVEL_11_0;
+			featureLevelCount = 1;
+			break;
+		}
+		case 1:
+		{
+			featureLevels[0] = D3D_FEATURE_LEVEL_11_1;
+			featureLevels[1] = D3D_FEATURE_LEVEL_11_0;
+			featureLevelCount = 2;
+			break;
+		}
+		default: return MGE_UNKNOWN_GRAPHICS_API_MINOR_VERSION;
+		};
+		break;
+	}
+	case 12:
+	{
+		switch (device->APIMinorVersion)
+		{
+		case 0:
+		{
+			featureLevels[0] = D3D_FEATURE_LEVEL_12_0;
+			featureLevels[1] = D3D_FEATURE_LEVEL_11_1;
+			featureLevels[2] = D3D_FEATURE_LEVEL_11_0;
+			featureLevelCount = 3;
+			break;
+		}
+		case 1:
+		{
+			featureLevels[0] = D3D_FEATURE_LEVEL_12_1;
+			featureLevels[1] = D3D_FEATURE_LEVEL_12_0;
+			featureLevels[2] = D3D_FEATURE_LEVEL_11_1;
+			featureLevels[3] = D3D_FEATURE_LEVEL_11_0;
+			featureLevelCount = 4;
+			break;
+		}
+		case 2: return MGE_UNSUPPORTED_GRAPHICS_API_VERSION;
+		default: return MGE_UNKNOWN_GRAPHICS_API_MINOR_VERSION;
+		};
+		break;
+	}
+	default: return MGE_UNKNOWN_GRAPHICS_API_MAJOR_VERSION;
+	}
+
+	D3D_FEATURE_LEVEL selectedFeatureLevel = {};
+
+	// Create the D3D11 device
+	HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, deviceFlags, featureLevels, featureLevelCount, D3D11_SDK_VERSION, &d3d11Device, &selectedFeatureLevel, &d3d11DeviceContext);
+	if (FAILED(hr))
+	{
+		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: D3D11CreateDevice returned {}, returning with status 0x{:X}\r\n", hr, MGE_DX11_CREATE_DEVICE_FAILED).c_str());
+		return MGE_DX11_CREATE_DEVICE_FAILED;
+	}
+
+	//
+	// Check if the selected feature level matches the requested, if it's lower, print a warning
+	//
+
+	if (selectedFeatureLevel != featureLevels[0])
+	{
+		size_t selectedMajor = 0;
+		size_t selectedMinor = 0;
+		switch (selectedFeatureLevel)
+		{
+		case D3D_FEATURE_LEVEL_11_0: selectedMajor = 11; selectedMinor = 0; break;
+		case D3D_FEATURE_LEVEL_11_1: selectedMajor = 11; selectedMinor = 1; break;
+		case D3D_FEATURE_LEVEL_12_0: selectedMajor = 12; selectedMinor = 0; break;
+		};
+
+		OutputDebugStringA(std::format("[MGE Graphics Engine] [WARNING]: Preferred DX11 feature level {}_{} was not supported, using latest supported {}_{} instead\r\n", device->APIMajorVersion, device->APIMinorVersion, selectedMajor, selectedMinor).c_str());
+	}
+
+	//
+	// Acquire DXGI Device, DXGI Adapter and DXGI Factory
+	//
+
+	hr = d3d11Device->QueryInterface(IID_PPV_ARGS(&dxgiDevice));
+	if (FAILED(hr))
+	{
+		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: ID3D11Device::QueryInterface returned {}, returning with status 0x{:X}\r\n", hr, MGE_DX11_QUERY_INTERFACE_FAILED).c_str());
+		return MGE_DX11_QUERY_INTERFACE_FAILED;
+	}
+
+	hr = dxgiDevice->GetAdapter(&dxgiAdapter);
+	if (FAILED(hr))
+	{
+		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: IDXGIDevice::GetAdapter returned {}, returning with status 0x{:X}\r\n", hr, MGE_DX11_GET_ADAPTER_FAILED).c_str());
+		return MGE_DX11_GET_ADAPTER_FAILED;
+	}
+
+	hr = dxgiAdapter->GetParent(IID_PPV_ARGS(&dxgiFactory));
+	if (FAILED(hr))
+	{
+		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: IDXGIAdapter::GetParent returned {}, returning with status 0x{:X}\r\n", hr, MGE_DX11_GET_PARENT_FAILED).c_str());
+		return MGE_DX11_GET_PARENT_FAILED;
+	}
+
+	//
+	// Create DXGI Swapchain
+	//
+
+	HWND hWnd = nullptr;
+
+	// Get the hWnd from the Window API
+	switch (device->windowAPI)
+	{
+	case WINDOW_API_WIN32:
+	{
+		// Win32 API, the window handle is an HWND
+		hWnd = device->win32Params.windowHandle;
+		break;
+	}
+	default: return MGE_UNSUPPORTED_WINDOW_API;
+	};
+
+	DXGI_SWAP_CHAIN_DESC1 swapChainDesc = {};
+	swapChainDesc.Width = device->surfaceProps.surfaceResolution.x;
+	swapChainDesc.Height = device->surfaceProps.surfaceResolution.y;
+	swapChainDesc.Format = ConvertMGEFormatToDXGIFormat(device->surfaceProps.surfaceFormat);
+	swapChainDesc.Stereo = FALSE;
+	swapChainDesc.SampleDesc.Count = 1;
+	swapChainDesc.SampleDesc.Quality = 0;
+	swapChainDesc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+	swapChainDesc.BufferCount = device->surfaceProps.swapchainBufferCount;
+	swapChainDesc.Scaling = DXGI_SCALING_STRETCH;
+	swapChainDesc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+	swapChainDesc.AlphaMode = DXGI_ALPHA_MODE_UNSPECIFIED;
+	swapChainDesc.Flags = 0;
+
+	ComPtr<IDXGISwapChain1> tmpSwapChain = nullptr;
+
+	hr = dxgiFactory->CreateSwapChainForHwnd(d3d11Device.Get(), hWnd, &swapChainDesc, nullptr, nullptr, &tmpSwapChain);
+	if (FAILED(hr))
+	{
+		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: IDXGIFactory2::CreateSwapChainForHwnd returned {}, returning with status 0x{:X}\r\n", hr, MGE_DX11_CREATE_SWAP_CHAIN_FAILED).c_str());
+		return MGE_DX11_CREATE_SWAP_CHAIN_FAILED;
+	}
+
+	hr = tmpSwapChain.As(&dxgiSwapChain);
+	if (FAILED(hr))
+	{
+		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: Querying IDXGISwapChain as IDXGISwapChain3 returned {}, returning with status 0x{:X}\r\n", hr, MGE_DX11_CREATE_SWAP_CHAIN_FAILED).c_str());
+		return MGE_DX11_CREATE_SWAP_CHAIN_FAILED;
+	}
+
+	hr = dxgiFactory->MakeWindowAssociation(hWnd, DXGI_MWA_NO_ALT_ENTER);
+	if (FAILED(hr))
+	{
+		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: Disabling DXGI from handling Alt+Enter returned {}, returning with status 0x{:X}\r\n", hr, MGE_DX11_DISABLING_AUTOMATIC_ALT_ENTER_HANDLING_FAILED).c_str());
+		return MGE_DX11_DISABLING_AUTOMATIC_ALT_ENTER_HANDLING_FAILED;
+	}
+
+	//
+	// Create backbuffer RTV
+	//
+
+	ComPtr<ID3D11Texture2D> backBuffer;
+	hr = dxgiSwapChain->GetBuffer(0, IID_PPV_ARGS(&backBuffer));
+	if (FAILED(hr))
+	{
+		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: IDXGISwapChain::GetBuffer returned {}, returning with status 0x{:X}\r\n", hr, MGE_DX11_GET_BUFFER_FAILED).c_str());
+		return MGE_DX11_GET_BUFFER_FAILED;
+	}
+
+	hr = d3d11Device->CreateRenderTargetView(backBuffer.Get(), nullptr, &d3d11RTV);
+	if (FAILED(hr))
+	{
+		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: ID3D11Device::CreateRenderTargetView returned {}, returning with status 0x{:X}\r\n", hr, MGE_DX11_CREATE_RENDER_TARGET_VIEW_FAILED).c_str());
+		return MGE_DX11_CREATE_RENDER_TARGET_VIEW_FAILED;
+	}
+
+	// If using a depth buffer, create it
+	if (device->surfaceProps.useDepthBuffer)
+	{
+		// Create the depth stencil buffer
+		D3D11_TEXTURE2D_DESC depthDesc = {};
+
+		depthDesc.Width = device->surfaceProps.surfaceResolution.x;
+		depthDesc.Height = device->surfaceProps.surfaceResolution.y;
+		depthDesc.MipLevels = 1;
+		depthDesc.ArraySize = 1;
+		depthDesc.Format = ConvertMGEFormatToDXGIFormat(device->surfaceProps.depthBufferFormat);
+		depthDesc.SampleDesc.Count = 1;
+		depthDesc.Usage = D3D11_USAGE_DEFAULT;
+		depthDesc.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+
+		hr = d3d11Device->CreateTexture2D(&depthDesc, nullptr, &d3d11DepthBuffer);
+		if (FAILED(hr))
+		{
+			OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: ID3D11Device::CreateTexture2D returned {}, returning with status 0x{:X}\r\n", hr, MGE_DX11_CREATE_TEXTURE_2D_FAILED).c_str());
+			return MGE_DX11_CREATE_TEXTURE_2D_FAILED;
+		}
+
+		// Create a depth-stencil view
+
+		hr = d3d11Device->CreateDepthStencilView(d3d11DepthBuffer.Get(), nullptr, &d3d11DepthStencilView);
+		if (FAILED(hr))
+		{
+			OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: ID3D11Device::CreateDepthStencilView returned {}, returning with status 0x{:X}\r\n", hr, MGE_DX11_CREATE_DEPTH_STENCIL_VIEW_FAILED).c_str());
+			return MGE_DX11_CREATE_DEPTH_STENCIL_VIEW_FAILED;
+		}
+	}
+
+	//
+	// Create the viewport
+	//
+
+	D3D11_VIEWPORT viewport = {};
+
+	viewport.TopLeftX = 0.0f;
+	viewport.TopLeftY = 0.0f;
+	viewport.Width = static_cast<float>(device->surfaceProps.surfaceResolution.x);
+	viewport.Height = static_cast<float>(device->surfaceProps.surfaceResolution.y);
+	viewport.MinDepth = 0.0f;
+	viewport.MaxDepth = 1.0f;
+
+	d3d11DeviceContext->RSSetViewports(1, &viewport);
+
+	//
+	// Bind the render targets
+	//
+
+	d3d11DeviceContext->OMSetRenderTargets(1, d3d11RTV.GetAddressOf(), device->surfaceProps.useDepthBuffer ? d3d11DepthStencilView.Get() : nullptr);
+
 	return MGE_SUCCESS;
 }
 
 MGE_STATUS DirectX11Backend::ReleaseBackend(GraphicsDevice* device)
 {
+	// Nothing to do here as ComPtr automatically clean themselves up
+
 	return MGE_SUCCESS;
 }
+
+#pragma endregion
+
+#pragma region Display and Command management
+
+MGE_STATUS DirectX11Backend::WaitForDeviceIdle(GraphicsDevice* device)
+{
+	D3D11_QUERY_DESC queryDesc = {};
+	queryDesc.Query = D3D11_QUERY_EVENT;
+
+	ComPtr<ID3D11Query> query;
+	
+	HRESULT hr = d3d11Device->CreateQuery(&queryDesc, &query);
+	if (FAILED(hr))
+	{
+		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: ID3D11Device::CreateQuery returned {}, returning with status 0x{:X}\r\n", hr, MGE_DX11_CREATE_QUERY_FAILED).c_str());
+		return MGE_DX11_CREATE_QUERY_FAILED;
+	}
+
+	d3d11DeviceContext->End(query.Get());
+	d3d11DeviceContext->Flush();
+
+	while (d3d11DeviceContext->GetData(query.Get(), nullptr, 0, 0) == S_FALSE) Sleep(0);
+
+	return MGE_SUCCESS;
+}
+
+MGE_STATUS DirectX11Backend::BeginCommandBuffer(GraphicsDevice* device)
+{
+	// Nothing to do here...
+	return MGE_SUCCESS;
+}
+
+MGE_STATUS DirectX11Backend::BeginFrame(GraphicsDevice* device)
+{
+	// Nothing to do here...
+	return MGE_SUCCESS;
+}
+
+MGE_STATUS DirectX11Backend::Present(GraphicsDevice* device)
+{
+	UINT syncInterval = 0;
+	UINT presentFlags = 0;
+
+	switch (device->surfaceProps.presentMode)
+	{
+	case PRESENT_MODE_FIFO:
+	{
+		syncInterval = 1;
+		break;
+	}
+	case PRESENT_MODE_IMMEDIATE:
+	{
+		syncInterval = 0;
+		presentFlags = DXGI_PRESENT_ALLOW_TEARING;
+		break;
+	}
+	default:
+	{
+		// Fallback to FIFO by default
+		syncInterval = 1;
+		break;
+	}
+	}
+
+	HRESULT hr = dxgiSwapChain->Present(syncInterval, presentFlags);
+	if (hr != DXGI_STATUS_OCCLUDED && FAILED(hr))
+	{
+		if (hr == DXGI_ERROR_DEVICE_REMOVED)
+		{
+			HRESULT reason = d3d11Device->GetDeviceRemovedReason();
+			return MGE_DEVICE_REMOVED;
+		}
+
+		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: IDXGISwapChain::Present returned {}, returning with status 0x{:X}\r\n", hr, MGE_DX11_PRESENT_FAILED).c_str());
+		return MGE_DX11_GET_PARENT_FAILED;
+	}
+
+	return MGE_SUCCESS;
+}
+
+MGE_STATUS DirectX11Backend::ExecuteInitCommands(GraphicsDevice*)
+{
+	// Nothing to do here...
+	return MGE_SUCCESS;
+}
+
+#pragma endregion
+
+#pragma region Rendering functions
+
+MGE_STATUS DirectX11Backend::ClearScreen(GraphicsDevice* device, glm::u8vec4 clearColorRGBA32)
+{
+	glm::vec4 normalizedColor = glm::vec4(clearColorRGBA32) / 255.0f;
+
+	const float clearColor[] = {
+		normalizedColor.r,
+		normalizedColor.g,
+		normalizedColor.b,
+		normalizedColor.a
+	};
+
+	d3d11DeviceContext->ClearRenderTargetView(d3d11RTV.Get(), clearColor);
+
+	return MGE_SUCCESS;
+}
+
+MGE_STATUS DirectX11Backend::ClearDepthBuffer(GraphicsDevice* device)
+{
+	d3d11DeviceContext->ClearDepthStencilView(d3d11DepthStencilView.Get(), D3D11_CLEAR_DEPTH, device->surfaceProps.depthBufferClearValue, 0);
+
+	return MGE_SUCCESS;
+}
+
+#pragma endregion
+
+#pragma region Utility functions
+
+DXGI_FORMAT ConvertMGEFormatToDXGIFormat(MGE::MGE_FORMAT format)
+{
+	switch (format)
+	{
+	case MGE_FORMAT_UNKNOWN: return DXGI_FORMAT_UNKNOWN; break;
+	case MGE_FORMAT_R8_UNORM: return DXGI_FORMAT_R8_UNORM; break;
+	case MGE_FORMAT_R8_SNORM: return DXGI_FORMAT_R8_SNORM; break;
+	case MGE_FORMAT_R8_UINT: return DXGI_FORMAT_R8_UINT; break;
+	case MGE_FORMAT_R8_SINT: return DXGI_FORMAT_R8_SINT; break;
+	case MGE_FORMAT_R8G8_UNORM: return DXGI_FORMAT_R8G8_UNORM; break;
+	case MGE_FORMAT_R8G8_SNORM: return DXGI_FORMAT_R8G8_SNORM; break;
+	case MGE_FORMAT_R8G8_UINT: return DXGI_FORMAT_R8G8_UINT; break;
+	case MGE_FORMAT_R8G8_SINT: return DXGI_FORMAT_R8G8_SINT; break;
+	case MGE_FORMAT_R8G8B8A8_UNORM: return DXGI_FORMAT_R8G8B8A8_UNORM; break;
+	case MGE_FORMAT_R8G8B8A8_SNORM: return DXGI_FORMAT_R8G8B8A8_SNORM; break;
+	case MGE_FORMAT_R8G8B8A8_UINT: return DXGI_FORMAT_R8G8B8A8_UINT; break;
+	case MGE_FORMAT_R8G8B8A8_SINT: return DXGI_FORMAT_R8G8B8A8_SINT; break;
+	case MGE_FORMAT_R8G8B8A8_SRGB: return DXGI_FORMAT_R8G8B8A8_UNORM_SRGB; break;
+	case MGE_FORMAT_B8G8R8A8_UNORM: return DXGI_FORMAT_B8G8R8A8_UNORM; break;
+	case MGE_FORMAT_B8G8R8A8_SRGB: return DXGI_FORMAT_B8G8R8A8_UNORM_SRGB; break;
+	case MGE_FORMAT_R16_UNORM: return DXGI_FORMAT_R16_UNORM; break;
+	case MGE_FORMAT_R16_SNORM: return DXGI_FORMAT_R16_SNORM; break;
+	case MGE_FORMAT_R16_UINT: return DXGI_FORMAT_R16_UINT; break;
+	case MGE_FORMAT_R16_SINT: return DXGI_FORMAT_R16_SINT; break;
+	case MGE_FORMAT_R16_FLOAT: return DXGI_FORMAT_R16_FLOAT; break;
+	case MGE_FORMAT_R16G16_UNORM: return DXGI_FORMAT_R16G16_UNORM; break;
+	case MGE_FORMAT_R16G16_SNORM: return DXGI_FORMAT_R16G16_SNORM; break;
+	case MGE_FORMAT_R16G16_UINT: return DXGI_FORMAT_R16G16_UINT; break;
+	case MGE_FORMAT_R16G16_SINT: return DXGI_FORMAT_R16G16_SINT; break;
+	case MGE_FORMAT_R16G16_FLOAT: return DXGI_FORMAT_R16G16_FLOAT; break;
+	case MGE_FORMAT_R16G16B16A16_UNORM: return DXGI_FORMAT_R16G16B16A16_UNORM; break;
+	case MGE_FORMAT_R16G16B16A16_SNORM: return DXGI_FORMAT_R16G16B16A16_SNORM; break;
+	case MGE_FORMAT_R16G16B16A16_UINT: return DXGI_FORMAT_R16G16B16A16_UINT; break;
+	case MGE_FORMAT_R16G16B16A16_SINT: return DXGI_FORMAT_R16G16B16A16_SINT; break;
+	case MGE_FORMAT_R16G16B16A16_FLOAT: return DXGI_FORMAT_R16G16B16A16_FLOAT; break;
+	case MGE_FORMAT_R32_UINT: return DXGI_FORMAT_R32_UINT; break;
+	case MGE_FORMAT_R32_SINT: return DXGI_FORMAT_R32_SINT; break;
+	case MGE_FORMAT_R32_FLOAT: return DXGI_FORMAT_R32_FLOAT; break;
+	case MGE_FORMAT_R32G32_UINT: return DXGI_FORMAT_R32G32_UINT; break;
+	case MGE_FORMAT_R32G32_SINT: return DXGI_FORMAT_R32G32_SINT; break;
+	case MGE_FORMAT_R32G32_FLOAT: return DXGI_FORMAT_R32G32_FLOAT; break;
+	case MGE_FORMAT_R32G32B32_UINT: return DXGI_FORMAT_R32G32B32_UINT; break;
+	case MGE_FORMAT_R32G32B32_SINT: return DXGI_FORMAT_R32G32B32_SINT; break;
+	case MGE_FORMAT_R32G32B32_FLOAT: return DXGI_FORMAT_R32G32B32_FLOAT; break;
+	case MGE_FORMAT_R32G32B32A32_UINT: return DXGI_FORMAT_R32G32B32A32_UINT; break;
+	case MGE_FORMAT_R32G32B32A32_SINT: return DXGI_FORMAT_R32G32B32A32_SINT; break;
+	case MGE_FORMAT_R32G32B32A32_FLOAT: return DXGI_FORMAT_R32G32B32A32_FLOAT; break;
+	case MGE_FORMAT_D16_UNORM: return DXGI_FORMAT_D16_UNORM; break;
+	case MGE_FORMAT_D32_FLOAT: return DXGI_FORMAT_D32_FLOAT; break;
+	case MGE_FORMAT_D24_UNORM_S8_UINT: return DXGI_FORMAT_D24_UNORM_S8_UINT; break;
+	case MGE_FORMAT_D32_FLOAT_S8_UINT: return DXGI_FORMAT_D32_FLOAT_S8X24_UINT; break;
+	default: return DXGI_FORMAT_UNKNOWN;
+	};
+
+	return DXGI_FORMAT_UNKNOWN;
+}
+
+#pragma endregion

@@ -8,20 +8,22 @@
 
 ## Supported APIs
 
-- DirectX11 Feature levels `11_0` and `11_1`
-- DirectX12 Feature levels `12_0`, 12_1 and `12_2`
+- DirectX11 Feature levels `11_0`, `11_1`, `12_0` and `12_1`
+- DirectX12 Feature levels `11_0`, `11_1`, `12_0`, `12_1` and `12_2`
 - Vulkan versions from `1.0` to `1.4`
-- OpenGL versions 3.0 to `3.3` and `4.0` to `4.6`
+- OpenGL versions `3.0` to `3.3` and `4.0` to `4.6`
 
 ## Building
 
-- To build this project you will need **Visual Studio 2026** (for **C++23** support) with the Game developement using C++ package installed.
+- To build this project you will need **Visual Studio 2026** (for **C++23** support) with the **Game developement using C++** package installed.
 - Additionally you will need the **Vulkan SDK** installed on your computer
-- In Visual Studio 2026 select the Release or Debug target and run the build(**ctrl + shift + b**), using the Local Windows Debugger button will give an error that it can't launch the DLL, which is expected, and why using **CTRL + SHIFT + B** is recommended instead
+- In Visual Studio 2026 select the Release or Debug target and run the build(**ctrl + shift + b**), using the **Local Windows Debugger** button will also build the libraries, but it will also launch the testing application
 - The final libraries will be inside the output folder inside the project root:
 - - The `.dll` is the dynamic library and should be placed next to your game executable
 - - The `.lib` is the static import library which links your game against the DLL, and should be linked against in the linker settings
 - - The `.exp` file is an intermedetiary file that comes with the `.lib` file, it should be ignored
+- - The `.exe` file is the testing application file, you can use it to test out the MGE Graphics engine and configure some options if you know how
+- - The `.pdb` files are intermedetiary build files that come with the `.exe` files, it should be ignored
 - - For debug builds, the name will have a `-d` prefix next to it's name
 
 ## Usage
@@ -30,7 +32,7 @@
 1. Build the project, for that follow the `Building` section of this **README**
 2. Put the generated DLL inside `output/` next to your game executable
 3. Link your game against the generated LIB file to add imports for the DLL
-4. Add the include paths to your compiler settings, those are in `MGEGraphicsEngine\MGEGraphicsEngine\Include\`
+4. Copy the include folder `MGEGraphicsEngine\MGEGraphicsEngine\Include\` to your source code so you could include the library headers
 
 ## Disclaimers
 
