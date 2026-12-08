@@ -31,6 +31,7 @@
     <ClInclude Include="Private\pch.hpp" />
     <ClInclude Include="Private\Backends\VulkanBackend.hpp" />
     <ClInclude Include="Private\Resources\MGEResources.hpp" />
+    <ClInclude Include="Private\Utility\Logger.hpp" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="Source\glad\gl.c">
@@ -59,6 +60,7 @@
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Create</PrecompiledHeader>
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">Create</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="Source\Utility\Logger.cpp" />
     <ClCompile Include="Source\VMA\VmaImpl.cpp" />
   </ItemGroup>
   <ItemGroup>

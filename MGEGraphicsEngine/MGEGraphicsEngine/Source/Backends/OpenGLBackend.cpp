@@ -1,5 +1,7 @@
 #include <Private\Backends\OpenGLBackend.hpp>
 
+#include <Private\Utility\Logger.hpp>
+
 using namespace MGE;
 
 extern HINSTANCE DLLInstance;
@@ -7,32 +9,6 @@ extern HINSTANCE DLLInstance;
 #pragma region OpenGL Initialization
 
 MGE_STATUS OpenGLBackend::InitializeBackend(GraphicsDevice* device)
-{
-	MGE_STATUS status;
-
-	// Initialize the OpenGL context for the specific Window API
-	switch (device->windowAPI)
-	{
-	case WINDOW_API_WIN32:
-	{
-		status = InitializeContextWin32(device);
-		if (MGE_ERROR(status)) return status;
-		break;
-	}
-	default: return MGE_UNKNOWN_WINDOW_API;
-	}
-
-	// Extra setup is needed if using a depth buffer
-	if (device->surfaceProps.useDepthBuffer)
-	{
-		glEnable(GL_DEPTH_TEST); // Enable depth testing
-		glClearDepth(device->surfaceProps.depthBufferClearValue); // Set the depth buffer clear value
-	}
-	
-	return MGE_SUCCESS;
-}
-
-MGE_STATUS OpenGLBackend::InitializeContextWin32(GraphicsDevice* device)
 {
 	//
 	// Create a dummy Win32 window to enable the various WGL features required to create the context for the actual window.
@@ -154,13 +130,13 @@ MGE_STATUS OpenGLBackend::InitializeContextWin32(GraphicsDevice* device)
 	//
 
 	//
-	// Calculate the buffer bits from the surface properties
+	// Calculate the buffer bits from the rendering properties
 	//
 
 	int colorBits = 0, redBits = 0, greenBits = 0, blueBits = 0, alphaBits = 0;
 	bool sRGB = false;
 
-	switch (device->surfaceProps.surfaceFormat)
+	switch (device->renderProps.surfaceFormat)
 	{
 	case MGE_FORMAT_B8G8R8A8_SRGB:
 	case MGE_FORMAT_R8G8B8A8_SRGB: sRGB = true; // Intended fallthrough
@@ -176,9 +152,9 @@ MGE_STATUS OpenGLBackend::InitializeContextWin32(GraphicsDevice* device)
 
 	int depthBits = 0, stencilBits = 0;
 
-	if (device->surfaceProps.useDepthBuffer)
+	if (device->renderProps.useDepthBuffer)
 	{
-		switch (device->surfaceProps.depthBufferFormat)
+		switch (device->renderProps.depthBufferFormat)
 		{
 		case MGE_FORMAT_D16_UNORM: depthBits = 16; break;
 		case MGE_FORMAT_D32_FLOAT: depthBits = 32; break;
@@ -195,7 +171,7 @@ MGE_STATUS OpenGLBackend::InitializeContextWin32(GraphicsDevice* device)
 
 	// Get the Window Device Context
 
-	windowDC = GetDC(device->win32Params.windowHandle);
+	windowDC = GetDC(device->hWnd);
 	if (!windowDC) return MGE_WIN32_GET_DEVICE_CONTEXT_FAILED;
 
 	// Construct the pixel attribs vector
@@ -263,28 +239,45 @@ MGE_STATUS OpenGLBackend::InitializeContextWin32(GraphicsDevice* device)
 		return MGE_GLAD_LOAD_GL_FAILED;
 	}
 
+	// Set the viewport
+
+	glViewport(0, 0, device->renderProps.surfaceResolution.x, device->renderProps.surfaceResolution.y);
+
+	// Extra setup is needed if using a depth buffer
+	if (device->renderProps.useDepthBuffer)
+	{
+		glEnable(GL_DEPTH_TEST); // Enable depth testing
+		glClearDepth(device->renderProps.depthBufferClearValue); // Set the depth buffer clear value
+	}
+
+	// If using debug layers, configure them
+
+	if (device->debugLayers && (GLAD_GL_VERSION_4_3 || GLAD_GL_KHR_debug))
+	{
+		glEnable(GL_DEBUG_OUTPUT);
+		glEnable(GL_DEBUG_OUTPUT_SYNCHRONOUS);
+
+		glDebugMessageControl(GL_DONT_CARE, GL_DONT_CARE, GL_DEBUG_SEVERITY_NOTIFICATION, 0, nullptr, GL_FALSE);
+
+		glDebugMessageCallback(OpenGLDebugCallback, device->debugOutput);
+	}
+	
 	return MGE_SUCCESS;
 }
 
 MGE_STATUS OpenGLBackend::ReleaseBackend(GraphicsDevice* device)
 {
-	switch (device->windowAPI)
+	if (windowContext)
 	{
-	case WINDOW_API_WIN32:
+		if (!wglDeleteContext(windowContext)) return MGE_OPENGL_WGL_DELETE_CONTEXT_FAILED;
+		windowContext = nullptr;
+	}
+	if (windowDC)
 	{
-		if (windowContext)
-		{
-			if (!wglDeleteContext(windowContext)) return MGE_OPENGL_WGL_DELETE_CONTEXT_FAILED;
-			windowContext = nullptr;
-		}
-		if (windowDC)
-		{
-			ReleaseDC(device->win32Params.windowHandle, windowDC);
-			windowDC = nullptr;
-		}
-		break;
+		ReleaseDC(device->hWnd, windowDC);
+		windowDC = nullptr;
 	}
-	}
+
 	return MGE_SUCCESS;
 }
 
@@ -318,7 +311,10 @@ MGE_STATUS OpenGLBackend::BeginFrame(GraphicsDevice*)
 MGE_STATUS OpenGLBackend::Present(GraphicsDevice* device)
 {
 	int syncInterval = 0;
-	if (device->surfaceProps.presentMode == PRESENT_MODE_FIFO) syncInterval = 1;
+	if (device->renderProps.presentMode == PRESENT_MODE_FIFO) syncInterval = 1;
+
+	// Swap the swapchain buffers
+
 	wglSwapIntervalEXT(syncInterval);
 
 	if (!SwapBuffers(windowDC)) return MGE_WIN32_SWAP_BUFFERS_FAILED;
@@ -329,6 +325,16 @@ MGE_STATUS OpenGLBackend::Present(GraphicsDevice* device)
 MGE_STATUS OpenGLBackend::ExecuteInitCommands(GraphicsDevice*)
 {
 	// Nothing to do here...
+	return MGE_SUCCESS;
+}
+
+MGE_STATUS OpenGLBackend::ResizeSwapchain(GraphicsDevice* device, glm::u32vec2 newSize)
+{
+	glViewport(0, 0, newSize.x, newSize.y);
+
+	// Update the surface resolution in the device render properties
+	device->renderProps.surfaceResolution = { newSize.x, newSize.y };
+
 	return MGE_SUCCESS;
 }
 
@@ -379,6 +385,41 @@ void* OpenGLBackend::LoadOpenGLFunc(const char* name)
 	}
 
 	return reinterpret_cast<void*>(proc);
+}
+
+void CALLBACK OpenGLBackend::OpenGLDebugCallback(GLenum source, GLenum type, GLuint id, GLenum severity, GLsizei length, const GLchar* message, const void* userParam)
+{
+	FILE* file = reinterpret_cast<FILE*>(const_cast<void*>(userParam));
+
+	LogLevel logLevel = {};
+	switch (severity)
+	{
+	case GL_DEBUG_SEVERITY_NOTIFICATION: logLevel = LOG_LEVEL_INFO; break;
+	case GL_DEBUG_SEVERITY_LOW:
+	case GL_DEBUG_SEVERITY_MEDIUM: logLevel = LOG_LEVEL_WARNING; break;
+	case GL_DEBUG_SEVERITY_HIGH: logLevel = LOG_LEVEL_ERROR; break;
+	default: logLevel = LOG_LEVEL_ERROR;
+	};
+
+	// Check the debug output location based on the ptr inside FILE*
+	if (!file)
+	{
+		// Case 1: nullptr, means use default location
+		LogString(message, logLevel, LOG_OUTPUT_TYPE_DEFAULT);
+		return;
+	}
+	else if (file == stdout || file == stderr)
+	{
+		// Case 2: stdout/stderr, means use stdio. LogString decides which to use based off the severity
+		LogString(message, logLevel, LOG_OUTPUT_TYPE_STDIO);
+		return;
+	}
+	else
+	{
+		// Case 3: a logfile
+		LogString(message, logLevel, LOG_OUTPUT_TYPE_FILE, file);
+		return;
+	}
 }
 
 #pragma endregion

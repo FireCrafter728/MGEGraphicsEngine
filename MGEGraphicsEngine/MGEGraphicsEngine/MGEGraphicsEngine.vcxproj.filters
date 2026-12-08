@@ -51,6 +51,9 @@
     <ClInclude Include="Private\Resources\MGEResources.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="Private\Utility\Logger.hpp">
+      <Filter>Header Files</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="Source\MGE\MGEEngine.cpp">
@@ -81,6 +84,9 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="Source\VMA\VmaImpl.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="Source\Utility\Logger.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
   </ItemGroup>

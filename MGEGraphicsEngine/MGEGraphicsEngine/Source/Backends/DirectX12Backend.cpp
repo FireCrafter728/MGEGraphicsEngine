@@ -1,5 +1,7 @@
 #include <Private\Backends\DirectX12Backend.hpp>
 
+#include <Private\Utility\Logger.hpp>
+
 using namespace MGE;
 
 DXGI_FORMAT ConvertMGEFormatToDXGIFormat(MGE::MGE_FORMAT format);
@@ -26,7 +28,7 @@ MGE_STATUS DirectX12Backend::InitializeBackend(GraphicsDevice* device)
 			debugController->EnableDebugLayer();
 			debugController->Release();
 		}
-		else OutputDebugStringA(std::format("[MGE Graphics Engine] [WARNING]: D3D12GetDebugInterface returned {}, continuing DirectX12 Initialization without D3D12 debug layers. DXGI Debug layers might still be accessible\r\n", hr).c_str());
+		else LogString(std::format("D3D12GetDebugInterface returned {}, continuing DirectX12 Initialization without D3D12 debug layers. DXGI Debug layers might still be accessible", hr));
 
 		factoryFlags |= DXGI_CREATE_FACTORY_DEBUG;
 	}
@@ -38,7 +40,7 @@ MGE_STATUS DirectX12Backend::InitializeBackend(GraphicsDevice* device)
 	hr = CreateDXGIFactory2(factoryFlags, IID_PPV_ARGS(&dxgiFactory));
 	if (FAILED(hr))
 	{
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: CreateDXGIFactory2 returned {}, returning with status 0x{:X}\r\n", hr, MGE_DX12_CREATE_DXGI_FACTORY_FAILED).c_str());
+		LogString(std::format("CreateDXGIFactory2 returned {}, returning with status 0x{:X}", hr, MGE_DX12_CREATE_DXGI_FACTORY_FAILED));
 		return MGE_DX12_CREATE_DXGI_FACTORY_FAILED;
 	}
 
@@ -128,7 +130,7 @@ MGE_STATUS DirectX12Backend::InitializeBackend(GraphicsDevice* device)
 		hr = adapter->GetDesc1(&desc);
 		if (FAILED(hr))
 		{
-			OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: IDXGIAdapter1::GetDesc1 returned {}, returning with status 0x{:X}\r\n", hr, MGE_DX12_GET_ADAPTER_DESC1_FAILED).c_str());
+			LogString(std::format("IDXGIAdapter1::GetDesc1 returned {}, returning with status 0x{:X}", hr, MGE_DX12_GET_ADAPTER_DESC1_FAILED));
 			return MGE_DX12_GET_ADAPTER_DESC1_FAILED;
 		}
 
@@ -151,7 +153,7 @@ MGE_STATUS DirectX12Backend::InitializeBackend(GraphicsDevice* device)
 			}
 		}
 
-		if (supported) break;		
+		if (supported) break;
 
 		adapter.Reset();
 		adapter = nullptr;
@@ -159,7 +161,7 @@ MGE_STATUS DirectX12Backend::InitializeBackend(GraphicsDevice* device)
 
 	if (!adapter)
 	{
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: Failed to find a suitable DXGI Adapter, status code: {}, returning with status 0x{:X}\r\n", hr, MGE_DX12_NO_SUITABLE_ADAPTER_FOUND).c_str());
+		LogString(std::format("Failed to find a suitable DXGI Adapter, status code: {}, returning with status 0x{:X}", hr, MGE_DX12_NO_SUITABLE_ADAPTER_FOUND));
 		return MGE_DX12_NO_SUITABLE_ADAPTER_FOUND;
 	}
 
@@ -170,7 +172,7 @@ MGE_STATUS DirectX12Backend::InitializeBackend(GraphicsDevice* device)
 	hr = D3D12CreateDevice(adapter.Get(), selectedFeatureLevel, IID_PPV_ARGS(&d3d12Device));
 	if (FAILED(hr))
 	{
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: CreateD3D12Device returned {}, returning with status 0x{:X}\r\n", hr, MGE_DX12_CREATE_D3D12_DEVICE_FAILED).c_str());
+		LogString(std::format("CreateD3D12Device returned {}, returning with status 0x{:X}", hr, MGE_DX12_CREATE_D3D12_DEVICE_FAILED));
 		return MGE_DX12_CREATE_D3D12_DEVICE_FAILED;
 	}
 
@@ -191,7 +193,28 @@ MGE_STATUS DirectX12Backend::InitializeBackend(GraphicsDevice* device)
 		case D3D_FEATURE_LEVEL_12_1: selectedMajor = 12; selectedMinor = 1; break;
 		};
 
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [WARNING]: Preferred DX12 feature level {}_{} was not supported, using latest supported {}_{} instead\r\n", device->APIMajorVersion, device->APIMinorVersion, selectedMajor, selectedMinor).c_str());
+		LogString(std::format("Preferred DX12 feature level {}_{} was not supported, using latest supported {}_{} instead", device->APIMajorVersion, device->APIMinorVersion, selectedMajor, selectedMinor), LOG_LEVEL_WARNING);
+	}
+
+	//
+	// Create D3D12 Info Queue and register the message callback
+	//
+
+	if (device->debugLayers)
+	{
+		hr = d3d12Device.As(&d3d12InfoQueue);
+		if (FAILED(hr))
+		{
+			LogString(std::format("Failed to query ID3D12Device as ID3D12InfoQueue1: {}, returning with status 0x{:X}", hr, MGE_DX12_QUERY_INTERFACE_FAILED));
+			return MGE_DX12_QUERY_INTERFACE_FAILED;
+		}
+
+		hr = d3d12InfoQueue->RegisterMessageCallback(D3D12DebugCallback, D3D12_MESSAGE_CALLBACK_FLAG_NONE, device->debugOutput, &msgCallbackCookie);
+		if (FAILED(hr))
+		{
+			LogString(std::format("Failed to register a message callback: {}, returning with status 0x{:X}", hr, MGE_DX12_REGISTER_MESSAGE_CALLBACK_FAILED));
+			return MGE_DX12_REGISTER_MESSAGE_CALLBACK_FAILED;
+		}
 	}
 
 	//
@@ -207,21 +230,23 @@ MGE_STATUS DirectX12Backend::InitializeBackend(GraphicsDevice* device)
 	hr = d3d12Device->CreateCommandQueue(&cmdQueueDesc, IID_PPV_ARGS(&d3d12CommandQueue));
 	if (FAILED(hr))
 	{
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: ID3D12Device::CreateCommandQueue returned {}, returning with status 0x{:X}\r\n", hr, MGE_DX12_CREATE_COMMAND_QUEUE_FAILED).c_str());
+		LogString(std::format("ID3D12Device::CreateCommandQueue returned {}, returning with status 0x{:X}", hr, MGE_DX12_CREATE_COMMAND_QUEUE_FAILED));
 		return MGE_DX12_CREATE_COMMAND_QUEUE_FAILED;
 	}
+
+	frames.resize(device->renderProps.framesInFlight);
 
 	//
 	// Create D3D12 Command Allocators for each frame-in-flight descriptor
 	//
 
-	for (size_t i = 0; i < FRAMES_IN_FLIGHT; i++)
+	for (size_t i = 0; i < device->renderProps.framesInFlight; i++)
 	{
 		hr = d3d12Device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&frames[i].d3d12CommandAllocator));
 
 		if (FAILED(hr))
 		{
-			OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: ID3D12Device::CreateCommandAllocator for index {} returned {}, returning with status 0x{:X}\r\n", i, hr, MGE_DX12_CREATE_COMMAND_ALLOCATOR_FAILED).c_str());
+			LogString(std::format("ID3D12Device::CreateCommandAllocator for index {} returned {}, returning with status 0x{:X}", i, hr, MGE_DX12_CREATE_COMMAND_ALLOCATOR_FAILED));
 			return MGE_DX12_CREATE_COMMAND_ALLOCATOR_FAILED;
 		}
 	}
@@ -230,13 +255,13 @@ MGE_STATUS DirectX12Backend::InitializeBackend(GraphicsDevice* device)
 	// Create D3D12 Command Lists for each frame-in-flight descriptor
 	//
 
-	for (size_t i = 0; i < FRAMES_IN_FLIGHT; i++)
+	for (size_t i = 0; i < device->renderProps.framesInFlight; i++)
 	{
 		hr = d3d12Device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, frames[i].d3d12CommandAllocator.Get(), nullptr, IID_PPV_ARGS(&frames[i].d3d12CommandList));
 
 		if (FAILED(hr))
 		{
-			OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: ID3D12Device::CreateCommandList for index {} returned {}, returning with status 0x{:X}\r\n", i, hr, MGE_DX12_CREATE_COMMAND_LIST_FAILED).c_str());
+			LogString(std::format("ID3D12Device::CreateCommandList for index {} returned {}, returning with status 0x{:X}", i, hr, MGE_DX12_CREATE_COMMAND_LIST_FAILED));
 			return MGE_DX12_CREATE_COMMAND_LIST_FAILED;
 		}
 
@@ -244,7 +269,7 @@ MGE_STATUS DirectX12Backend::InitializeBackend(GraphicsDevice* device)
 		hr = frames[i].d3d12CommandList->Close();
 		if (FAILED(hr))
 		{
-			OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: ID3D12CommandList::Close for index {} returned {}, returning with status 0x{:X}\r\n", i, hr, MGE_DX12_CLOSE_COMMAND_LIST_FAILED).c_str());
+			LogString(std::format("ID3D12CommandList::Close for index {} returned {}, returning with status 0x{:X}", i, hr, MGE_DX12_CLOSE_COMMAND_LIST_FAILED));
 			return MGE_DX12_CLOSE_COMMAND_LIST_FAILED;
 		}
 	}
@@ -257,7 +282,7 @@ MGE_STATUS DirectX12Backend::InitializeBackend(GraphicsDevice* device)
 
 	if (FAILED(hr))
 	{
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: ID3D12Device::CreateFence returned {}, returning with status 0x{:X}\r\n", hr, MGE_DX12_CREATE_FENCE_FAILED).c_str());
+		LogString(std::format("ID3D12Device::CreateFence returned {}, returning with status 0x{:X}", hr, MGE_DX12_CREATE_FENCE_FAILED));
 		return MGE_DX12_CREATE_FENCE_FAILED;
 	}
 
@@ -265,7 +290,7 @@ MGE_STATUS DirectX12Backend::InitializeBackend(GraphicsDevice* device)
 
 	if (!fenceEvent)
 	{
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: CreateEventW returned {}, returning with status 0x{:X}\r\n", GetLastError(), MGE_WIN32_CREATE_EVENT_FAILED).c_str());
+		LogString(std::format("CreateEventW returned {}, returning with status 0x{:X}", GetLastError(), MGE_WIN32_CREATE_EVENT_FAILED));
 		return MGE_WIN32_CREATE_EVENT_FAILED;
 	}
 
@@ -275,49 +300,40 @@ MGE_STATUS DirectX12Backend::InitializeBackend(GraphicsDevice* device)
 
 	ComPtr<IDXGISwapChain1> tmpSwapChain; // Create a temporary swapchain v1 to query a v3
 
-	HWND hWnd;
-	switch (device->windowAPI)
-	{
-	case WINDOW_API_WIN32:
-	{
-		hWnd = device->win32Params.windowHandle;
-		break;
-	}
-	default: return MGE_UNSUPPORTED_WINDOW_API;
-	};
-
 	DXGI_SWAP_CHAIN_DESC1 swapChainDesc = {};
-	swapChainDesc.Width = device->surfaceProps.surfaceResolution.x;
-	swapChainDesc.Height = device->surfaceProps.surfaceResolution.y;
-	swapChainDesc.Format = ConvertMGEFormatToDXGIFormat(device->surfaceProps.surfaceFormat);
+	swapChainDesc.Width = device->renderProps.surfaceResolution.x;
+	swapChainDesc.Height = device->renderProps.surfaceResolution.y;
+	swapChainDesc.Format = ConvertMGEFormatToDXGIFormat(device->renderProps.surfaceFormat);
 	swapChainDesc.Stereo = FALSE;
 	swapChainDesc.SampleDesc.Count = 1;
 	swapChainDesc.SampleDesc.Quality = 0;
 	swapChainDesc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-	swapChainDesc.BufferCount = device->surfaceProps.swapchainBufferCount;
+	swapChainDesc.BufferCount = device->renderProps.swapchainBufferCount;
 	swapChainDesc.Scaling = DXGI_SCALING_STRETCH;
 	swapChainDesc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
 	swapChainDesc.AlphaMode = DXGI_ALPHA_MODE_UNSPECIFIED;
 	swapChainDesc.Flags = 0;
 
-	hr = dxgiFactory->CreateSwapChainForHwnd(d3d12CommandQueue.Get(), hWnd, &swapChainDesc, nullptr, nullptr, &tmpSwapChain); // Can specify either the d3d12Device or d3d12CommandQueue as the device
+	if (device->renderProps.presentMode == PRESENT_MODE_IMMEDIATE) swapChainDesc.Flags |= DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
+
+	hr = dxgiFactory->CreateSwapChainForHwnd(d3d12CommandQueue.Get(), device->hWnd, &swapChainDesc, nullptr, nullptr, &tmpSwapChain); // Can specify either the d3d12Device or d3d12CommandQueue as the device
 	if (FAILED(hr))
 	{
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: IDXGIFactory6::CreateSwapChainForHwnd returned {}, returning with status 0x{:X}\r\n", hr, MGE_DX12_CREATE_SWAP_CHAIN_FAILED).c_str());
+		LogString(std::format("IDXGIFactory6::CreateSwapChainForHwnd returned {}, returning with status 0x{:X}", hr, MGE_DX12_CREATE_SWAP_CHAIN_FAILED));
 		return MGE_DX12_CREATE_SWAP_CHAIN_FAILED;
 	}
 
 	hr = tmpSwapChain.As(&dxgiSwapChain);
 	if (FAILED(hr))
 	{
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: Querying IDXGISwapChain as IDXGISwapChain3 returned {}, returning with status 0x{:X}\r\n", hr, MGE_DX12_CREATE_SWAP_CHAIN_FAILED).c_str());
+		LogString(std::format("Querying IDXGISwapChain as IDXGISwapChain3 returned {}, returning with status 0x{:X}", hr, MGE_DX12_CREATE_SWAP_CHAIN_FAILED));
 		return MGE_DX12_CREATE_SWAP_CHAIN_FAILED;
 	}
 
-	hr = dxgiFactory->MakeWindowAssociation(hWnd, DXGI_MWA_NO_ALT_ENTER);
+	hr = dxgiFactory->MakeWindowAssociation(device->hWnd, DXGI_MWA_NO_ALT_ENTER);
 	if (FAILED(hr))
 	{
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: Disabling DXGI from handling Alt+Enter returned {}, returning with status 0x{:X}\r\n", hr, MGE_DX12_DISABLING_AUTOMATIC_ALT_ENTER_HANDLING_FAILED).c_str());
+		LogString(std::format("Disabling DXGI from handling Alt+Enter returned {}, returning with status 0x{:X}", hr, MGE_DX12_DISABLING_AUTOMATIC_ALT_ENTER_HANDLING_FAILED));
 		return MGE_DX12_DISABLING_AUTOMATIC_ALT_ENTER_HANDLING_FAILED;
 	}
 
@@ -329,13 +345,13 @@ MGE_STATUS DirectX12Backend::InitializeBackend(GraphicsDevice* device)
 	
 	D3D12_DESCRIPTOR_HEAP_DESC rtvHeapDesc = {};
 	rtvHeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
-	rtvHeapDesc.NumDescriptors = device->surfaceProps.swapchainBufferCount;
+	rtvHeapDesc.NumDescriptors = device->renderProps.swapchainBufferCount;
 	rtvHeapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
 
 	hr = d3d12Device->CreateDescriptorHeap(&rtvHeapDesc, IID_PPV_ARGS(&d3d12RTVDescriptorHeap));
 	if (FAILED(hr))
 	{
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: ID3D12Device::CreateDescriptorHeap returned {}, returning with status 0x{:X}\r\n", hr, MGE_DX12_CREATE_RTV_DESCRIPTOR_HEAP_FAILED).c_str());
+		LogString(std::format("ID3D12Device::CreateDescriptorHeap returned {}, returning with status 0x{:X}", hr, MGE_DX12_CREATE_RTV_DESCRIPTOR_HEAP_FAILED));
 		return MGE_DX12_CREATE_RTV_DESCRIPTOR_HEAP_FAILED;
 	}
 
@@ -345,85 +361,33 @@ MGE_STATUS DirectX12Backend::InitializeBackend(GraphicsDevice* device)
 	// Retrieve the swapchain backbuffers and create RTVs for each one
 	//
 
-	backBuffers.resize(device->surfaceProps.swapchainBufferCount, DX12BackBufferResource{.backBuffer = nullptr, .currentBackBufferResourceState = D3D12_RESOURCE_STATE_PRESENT, .fenceValue = 0});
+	backBuffers.resize(device->renderProps.swapchainBufferCount, DX12BackBufferResource{.backBuffer = nullptr, .currentBackBufferResourceState = D3D12_RESOURCE_STATE_PRESENT, .fenceValue = 0});
 
-	D3D12_CPU_DESCRIPTOR_HANDLE rtvHandle = d3d12RTVDescriptorHeap->GetCPUDescriptorHandleForHeapStart();
-
-	for (size_t i = 0; i < device->surfaceProps.swapchainBufferCount; i++)
-	{
-		hr = dxgiSwapChain->GetBuffer(static_cast<UINT>(i), IID_PPV_ARGS(&backBuffers[i].backBuffer));
-		if (FAILED(hr))
-		{
-			OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: IDXGISwapChain3::GetBuffer for backbuffer index {} returned {}, returning with status 0x{:X}\r\n", i, hr, MGE_DX12_SWAPCHAIN_GET_BUFFER_FAILED).c_str());
-			return MGE_DX12_SWAPCHAIN_GET_BUFFER_FAILED;
-		}
-
-		d3d12Device->CreateRenderTargetView(backBuffers[i].backBuffer.Get(), nullptr, rtvHandle);
-
-		rtvHandle.ptr += rtvDescriptorSize;
-	}
+	MGE_STATUS mgeStatus = CreateBackBufferResources(device);
+	if (MGE_ERROR(mgeStatus)) return mgeStatus;
 
 	//
 	// If using a depth buffer, create it and the DSV
 	//
 
-	if (device->surfaceProps.useDepthBuffer)
+	if (device->renderProps.useDepthBuffer)
 	{
-		//
-		// Create a DSV Descriptor Heap
-		//
+		// Also create the descriptor heap for the depth buffer
 
 		D3D12_DESCRIPTOR_HEAP_DESC dsvHeapDesc = {};
 		dsvHeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_DSV;
-		dsvHeapDesc.NumDescriptors = static_cast<UINT>(device->surfaceProps.swapchainBufferCount);
+		dsvHeapDesc.NumDescriptors = static_cast<UINT>(device->renderProps.swapchainBufferCount);
 		dsvHeapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
 
 		hr = d3d12Device->CreateDescriptorHeap(&dsvHeapDesc, IID_PPV_ARGS(&d3d12DSVDescriptorHeap));
 		if (FAILED(hr))
 		{
-			OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: ID3D12Device::CreateDescriptorHeap returned {}, returning with status 0x{:X}\r\n", hr, MGE_DX12_CREATE_DSV_DESCRIPTOR_HEAP_FAILED).c_str());
+			LogString(std::format("ID3D12Device::CreateDescriptorHeap returned {}, returning with status 0x{:X}", hr, MGE_DX12_CREATE_DSV_DESCRIPTOR_HEAP_FAILED));
 			return MGE_DX12_CREATE_DSV_DESCRIPTOR_HEAP_FAILED;
 		}
 
-		dsvDescriptorSize = d3d12Device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
-		D3D12_CPU_DESCRIPTOR_HANDLE dsvHeapPtr = d3d12DSVDescriptorHeap->GetCPUDescriptorHandleForHeapStart();
-
-		//
-		// Create the depth buffer and the DSV for each frame resource
-		//
-
-		D3D12_CLEAR_VALUE depthClearValue = {};
-		depthClearValue.Format = ConvertMGEFormatToDXGIFormat(device->surfaceProps.depthBufferFormat);
-		depthClearValue.DepthStencil.Depth = device->surfaceProps.depthBufferClearValue;
-		depthClearValue.DepthStencil.Stencil = 0;
-
-		D3D12_HEAP_PROPERTIES heapProperties = {};
-		heapProperties.Type = D3D12_HEAP_TYPE_DEFAULT;
-
-		D3D12_RESOURCE_DESC depthBufferDesc = {};
-		depthBufferDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-		depthBufferDesc.Width = device->surfaceProps.surfaceResolution.x;
-		depthBufferDesc.Height = device->surfaceProps.surfaceResolution.y;
-		depthBufferDesc.DepthOrArraySize = 1;
-		depthBufferDesc.MipLevels = 1;
-		depthBufferDesc.Format = ConvertMGEFormatToDXGIFormat(device->surfaceProps.depthBufferFormat);
-		depthBufferDesc.SampleDesc.Count = 1;
-		depthBufferDesc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
-		depthBufferDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
-
-		for (size_t i = 0; i < device->surfaceProps.swapchainBufferCount; i++)
-		{
-			hr = d3d12Device->CreateCommittedResource(&heapProperties, D3D12_HEAP_FLAG_NONE, &depthBufferDesc, D3D12_RESOURCE_STATE_DEPTH_WRITE, &depthClearValue, IID_PPV_ARGS(&backBuffers[i].depthBuffer));
-			if (FAILED(hr))
-			{
-				OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: ID3D12Device::CreateCommitedResource for index {} returned {}, returning with status 0x{:X}\r\n", i, hr, MGE_DX12_CREATE_COMMITED_RESOURCE_FAILED).c_str());
-				return MGE_DX12_CREATE_COMMITED_RESOURCE_FAILED;
-			}
-
-			d3d12Device->CreateDepthStencilView(backBuffers[i].depthBuffer.Get(), nullptr, dsvHeapPtr);
-
-			dsvHeapPtr.ptr += dsvDescriptorSize;
-		}		
+		mgeStatus = CreateDepthBuffers(device);
+		if (MGE_ERROR(mgeStatus)) return mgeStatus;
 	}
 
 	//
@@ -435,14 +399,14 @@ MGE_STATUS DirectX12Backend::InitializeBackend(GraphicsDevice* device)
 	hr = frame->d3d12CommandAllocator->Reset();
 	if (FAILED(hr))
 	{
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: ID3D12CommandAllocator::Reset returned {}, returning with status 0x{:X}\r\n", hr, MGE_DX12_RESET_COMMAND_ALLOCATOR_FAILED).c_str());
+		LogString(std::format("ID3D12CommandAllocator::Reset returned {}, returning with status 0x{:X}", hr, MGE_DX12_RESET_COMMAND_ALLOCATOR_FAILED));
 		return MGE_DX12_RESET_COMMAND_ALLOCATOR_FAILED;
 	}
 
 	hr = frame->d3d12CommandList->Reset(frame->d3d12CommandAllocator.Get(), nullptr);
 	if (FAILED(hr))
 	{
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: ID3D12CommandList::Reset returned {}, returning with status 0x{:X}\r\n", hr, MGE_DX12_RESET_COMMAND_LIST_FAILED).c_str());
+		LogString(std::format("ID3D12CommandList::Reset returned {}, returning with status 0x{:X}", hr, MGE_DX12_RESET_COMMAND_LIST_FAILED));
 		return MGE_DX12_RESET_COMMAND_LIST_FAILED;
 	}
 
@@ -453,15 +417,15 @@ MGE_STATUS DirectX12Backend::InitializeBackend(GraphicsDevice* device)
 	d3d12Viewport = {};
 	d3d12Viewport.TopLeftX = 0.0f;
 	d3d12Viewport.TopLeftY = 0.0f;
-	d3d12Viewport.Width = static_cast<float>(device->surfaceProps.surfaceResolution.x);
-	d3d12Viewport.Height = static_cast<float>(device->surfaceProps.surfaceResolution.y);
+	d3d12Viewport.Width = static_cast<float>(device->renderProps.surfaceResolution.x);
+	d3d12Viewport.Height = static_cast<float>(device->renderProps.surfaceResolution.y);
 	d3d12Viewport.MinDepth = 0.0f;
 	d3d12Viewport.MaxDepth = 1.0f;
 
 	d3d12ScissorRect.left = 0;
 	d3d12ScissorRect.top = 0;
-	d3d12ScissorRect.right = device->surfaceProps.surfaceResolution.x;
-	d3d12ScissorRect.bottom = device->surfaceProps.surfaceResolution.y;
+	d3d12ScissorRect.right = device->renderProps.surfaceResolution.x;
+	d3d12ScissorRect.bottom = device->renderProps.surfaceResolution.y;
 
 	//
 	// Bind the viewport and scissor rect
@@ -473,6 +437,72 @@ MGE_STATUS DirectX12Backend::InitializeBackend(GraphicsDevice* device)
 	return MGE_SUCCESS;
 }
 
+MGE_STATUS DirectX12Backend::CreateBackBufferResources(GraphicsDevice* device)
+{
+	D3D12_CPU_DESCRIPTOR_HANDLE rtvHandle = d3d12RTVDescriptorHeap->GetCPUDescriptorHandleForHeapStart();
+
+	for (size_t i = 0; i < device->renderProps.swapchainBufferCount; i++)
+	{
+		HRESULT hr = dxgiSwapChain->GetBuffer(static_cast<UINT>(i), IID_PPV_ARGS(&backBuffers[i].backBuffer));
+		if (FAILED(hr))
+		{
+			LogString(std::format("IDXGISwapChain3::GetBuffer for backbuffer index {} returned {}, returning with status 0x{:X}", i, hr, MGE_DX12_SWAPCHAIN_GET_BUFFER_FAILED));
+			return MGE_DX12_SWAPCHAIN_GET_BUFFER_FAILED;
+		}
+
+		d3d12Device->CreateRenderTargetView(backBuffers[i].backBuffer.Get(), nullptr, rtvHandle);
+
+		rtvHandle.ptr += rtvDescriptorSize;
+	}
+
+	return MGE_SUCCESS;
+}
+
+MGE_STATUS DirectX12Backend::CreateDepthBuffers(GraphicsDevice* device)
+{
+	dsvDescriptorSize = d3d12Device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
+	D3D12_CPU_DESCRIPTOR_HANDLE dsvHeapPtr = d3d12DSVDescriptorHeap->GetCPUDescriptorHandleForHeapStart();
+
+	//
+	// Create the depth buffer and the DSV for each frame resource
+	//
+
+	D3D12_CLEAR_VALUE depthClearValue = {};
+	depthClearValue.Format = ConvertMGEFormatToDXGIFormat(device->renderProps.depthBufferFormat);
+	depthClearValue.DepthStencil.Depth = device->renderProps.depthBufferClearValue;
+	depthClearValue.DepthStencil.Stencil = 0;
+
+	D3D12_HEAP_PROPERTIES heapProperties = {};
+	heapProperties.Type = D3D12_HEAP_TYPE_DEFAULT;
+
+	D3D12_RESOURCE_DESC depthBufferDesc = {};
+	depthBufferDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+	depthBufferDesc.Width = device->renderProps.surfaceResolution.x;
+	depthBufferDesc.Height = device->renderProps.surfaceResolution.y;
+	depthBufferDesc.DepthOrArraySize = 1;
+	depthBufferDesc.MipLevels = 1;
+	depthBufferDesc.Format = ConvertMGEFormatToDXGIFormat(device->renderProps.depthBufferFormat);
+	depthBufferDesc.SampleDesc.Count = 1;
+	depthBufferDesc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+	depthBufferDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
+
+	for (size_t i = 0; i < device->renderProps.swapchainBufferCount; i++)
+	{
+		HRESULT hr = d3d12Device->CreateCommittedResource(&heapProperties, D3D12_HEAP_FLAG_NONE, &depthBufferDesc, D3D12_RESOURCE_STATE_DEPTH_WRITE, &depthClearValue, IID_PPV_ARGS(&backBuffers[i].depthBuffer));
+		if (FAILED(hr))
+		{
+			LogString(std::format("ID3D12Device::CreateCommitedResource for index {} returned {}, returning with status 0x{:X}", i, hr, MGE_DX12_CREATE_COMMITED_RESOURCE_FAILED));
+			return MGE_DX12_CREATE_COMMITED_RESOURCE_FAILED;
+		}
+
+		d3d12Device->CreateDepthStencilView(backBuffers[i].depthBuffer.Get(), nullptr, dsvHeapPtr);
+
+		dsvHeapPtr.ptr += dsvDescriptorSize;
+	}
+
+	return MGE_SUCCESS;
+}
+
 MGE_STATUS DirectX12Backend::ReleaseBackend(GraphicsDevice* device)
 {
 	// Wait for the GPU to finish executing every command list before shutdown
@@ -480,6 +510,14 @@ MGE_STATUS DirectX12Backend::ReleaseBackend(GraphicsDevice* device)
 	if (d3d12CommandQueue && d3d12CommandFence && fenceEvent)
 	{
 		return WaitForDeviceIdle(device);
+	}
+
+	// Unregister the message callback
+	
+	if (device->debugLayers && d3d12InfoQueue && msgCallbackCookie)
+	{
+		d3d12InfoQueue->UnregisterMessageCallback(msgCallbackCookie);
+		msgCallbackCookie = 0;
 	}
 
 	return MGE_SUCCESS;
@@ -496,21 +534,21 @@ MGE_STATUS DirectX12Backend::WaitForDeviceIdle(GraphicsDevice* device)
 	HRESULT hr = d3d12CommandQueue->Signal(d3d12CommandFence.Get(), fenceValue);
 	if (FAILED(hr))
 	{
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: ID3D12CommandQueue::Signal returned {}, returning with status 0x{:X}\r\n", hr, MGE_DX12_SIGNAL_COMMAND_FENCE_FAILED).c_str());
+		LogString(std::format("ID3D12CommandQueue::Signal returned {}, returning with status 0x{:X}", hr, MGE_DX12_SIGNAL_COMMAND_FENCE_FAILED));
 		return MGE_DX12_SIGNAL_COMMAND_FENCE_FAILED;
 	}
 
 	hr = d3d12CommandFence->SetEventOnCompletion(fenceValue, fenceEvent);
 	if (FAILED(hr))
 	{
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: ID3D12Fence::SetEventOnCompletion returned {}, returning with status 0x{:X}\r\n", hr, MGE_DX12_SET_FENCE_EVENT_ON_COMPLETION_FAILED).c_str());
+		LogString(std::format("ID3D12Fence::SetEventOnCompletion returned {}, returning with status 0x{:X}", hr, MGE_DX12_SET_FENCE_EVENT_ON_COMPLETION_FAILED));
 		return MGE_DX12_SET_FENCE_EVENT_ON_COMPLETION_FAILED;
 	}
 
 	DWORD waitRes = WaitForSingleObject(fenceEvent, INFINITE);
 	if (waitRes != WAIT_OBJECT_0)
 	{
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: WaitForSingleObject returned {}, returning with status 0x{:X}\r\n", hr, MGE_WIN32_WAIT_FOR_SINGLE_OBJECT_FAILED).c_str());
+		LogString(std::format("WaitForSingleObject returned {}, returning with status 0x{:X}", waitRes, MGE_WIN32_WAIT_FOR_SINGLE_OBJECT_FAILED));
 		return MGE_WIN32_WAIT_FOR_SINGLE_OBJECT_FAILED;
 	}
 
@@ -543,14 +581,14 @@ MGE_STATUS DirectX12Backend::BeginCommandBuffer(GraphicsDevice* device)
 			hr = d3d12CommandFence->SetEventOnCompletion(frame->fenceValue, fenceEvent);
 			if (FAILED(hr))
 			{
-				OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: ID3D12CommandFence::SetEventOnCompletion returned {}, returning with status 0x{:X}\r\n", hr, MGE_DX12_SET_FENCE_EVENT_ON_COMPLETION_FAILED).c_str());
+				LogString(std::format("ID3D12CommandFence::SetEventOnCompletion returned {}, returning with status 0x{:X}", hr, MGE_DX12_SET_FENCE_EVENT_ON_COMPLETION_FAILED));
 				return MGE_DX12_SET_FENCE_EVENT_ON_COMPLETION_FAILED;
 			}
 
 			DWORD waitRes = WaitForSingleObject(fenceEvent, INFINITE);
 			if (waitRes != WAIT_OBJECT_0)
 			{
-				OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: WaitForSingleObject returned {}, returning with status 0x{:X}\r\n", waitRes, MGE_WIN32_WAIT_FOR_SINGLE_OBJECT_FAILED).c_str());
+				LogString(std::format("WaitForSingleObject returned {}, returning with status 0x{:X}", waitRes, MGE_WIN32_WAIT_FOR_SINGLE_OBJECT_FAILED));
 				return MGE_WIN32_WAIT_FOR_SINGLE_OBJECT_FAILED;
 			}
 
@@ -565,14 +603,14 @@ MGE_STATUS DirectX12Backend::BeginCommandBuffer(GraphicsDevice* device)
 	hr = frame->d3d12CommandAllocator->Reset();
 	if (FAILED(hr))
 	{
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: ID3D12CommandAllocator::Reset returned {}, returning with status 0x{:X}\r\n", hr, MGE_DX12_RESET_COMMAND_ALLOCATOR_FAILED).c_str());
+		LogString(std::format("ID3D12CommandAllocator::Reset returned {}, returning with status 0x{:X}", hr, MGE_DX12_RESET_COMMAND_ALLOCATOR_FAILED));
 		return MGE_DX12_RESET_COMMAND_ALLOCATOR_FAILED;
 	}
 
 	hr = frame->d3d12CommandList->Reset(frame->d3d12CommandAllocator.Get(), nullptr);
 	if (FAILED(hr))
 	{
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: ID3D12CommandList::Reset returned {}, returning with status 0x{:X}\r\n", hr, MGE_DX12_RESET_COMMAND_LIST_FAILED).c_str());
+		LogString(std::format("ID3D12CommandList::Reset returned {}, returning with status 0x{:X}", hr, MGE_DX12_RESET_COMMAND_LIST_FAILED));
 		return MGE_DX12_RESET_COMMAND_LIST_FAILED;
 	}
 
@@ -592,7 +630,7 @@ MGE_STATUS DirectX12Backend::BeginFrame(GraphicsDevice* device)
 	HRESULT hr;
 
 	//
-	// Check whether the command list has finished being executed or not
+	// Check whether the back buffer is free to use or is in use by the GPU
 	// This is required, even though BeginCommandBuffer already does it, because the backBuffer->fenceValue might not be the same as frame->fenceValue, especially if the backbuffer count != frames-in-flight count
 	//
 
@@ -607,14 +645,14 @@ MGE_STATUS DirectX12Backend::BeginFrame(GraphicsDevice* device)
 			hr = d3d12CommandFence->SetEventOnCompletion(backBuffer->fenceValue, fenceEvent);
 			if (FAILED(hr))
 			{
-				OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: ID3D12CommandFence::SetEventOnCompletion returned {}, returning with status 0x{:X}\r\n", hr, MGE_DX12_SET_FENCE_EVENT_ON_COMPLETION_FAILED).c_str());
+				LogString(std::format("ID3D12CommandFence::SetEventOnCompletion returned {}, returning with status 0x{:X}", hr, MGE_DX12_SET_FENCE_EVENT_ON_COMPLETION_FAILED));
 				return MGE_DX12_SET_FENCE_EVENT_ON_COMPLETION_FAILED;
 			}
 
 			DWORD waitRes = WaitForSingleObject(fenceEvent, INFINITE);
 			if (waitRes != WAIT_OBJECT_0)
 			{
-				OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: WaitForSingleObject returned {}, returning with status 0x{:X}\r\n", waitRes, MGE_WIN32_WAIT_FOR_SINGLE_OBJECT_FAILED).c_str());
+				LogString(std::format("WaitForSingleObject returned {}, returning with status 0x{:X}", waitRes, MGE_WIN32_WAIT_FOR_SINGLE_OBJECT_FAILED));
 				return MGE_WIN32_WAIT_FOR_SINGLE_OBJECT_FAILED;
 			}
 
@@ -649,13 +687,13 @@ MGE_STATUS DirectX12Backend::BeginFrame(GraphicsDevice* device)
 
 	D3D12_CPU_DESCRIPTOR_HANDLE dsvHandle = {};
 
-	if (device->surfaceProps.useDepthBuffer)
+	if (device->renderProps.useDepthBuffer)
 	{
 		dsvHandle = d3d12DSVDescriptorHeap->GetCPUDescriptorHandleForHeapStart();
 		dsvHandle.ptr += currentBackBufferIndex * dsvDescriptorSize;
 	}
 
-	frame->d3d12CommandList->OMSetRenderTargets(1, &rtvHandle, FALSE, device->surfaceProps.useDepthBuffer ? &dsvHandle : nullptr);
+	frame->d3d12CommandList->OMSetRenderTargets(1, &rtvHandle, FALSE, device->renderProps.useDepthBuffer ? &dsvHandle : nullptr);
 
 	//
 	// Set the Viewport and Scissor rect
@@ -702,7 +740,7 @@ MGE_STATUS DirectX12Backend::Present(GraphicsDevice* device)
 	if (MGE_ERROR(status)) return status;
 
 	backBuffer->fenceValue = frame->fenceValue;
-	currentFrameIdx = (currentFrameIdx + 1) % FRAMES_IN_FLIGHT;
+	currentFrameIdx = (currentFrameIdx + 1) % device->renderProps.framesInFlight;
 
 	//
 	// Call IDXGISwapChain3::Present
@@ -711,7 +749,7 @@ MGE_STATUS DirectX12Backend::Present(GraphicsDevice* device)
 	UINT syncInterval = 0;
 	UINT presentFlags = 0;
 
-	switch (device->surfaceProps.presentMode)
+	switch (device->renderProps.presentMode)
 	{
 	case PRESENT_MODE_FIFO:
 	{
@@ -735,7 +773,7 @@ MGE_STATUS DirectX12Backend::Present(GraphicsDevice* device)
 	HRESULT hr = dxgiSwapChain->Present(syncInterval, presentFlags);
 	if (hr != DXGI_STATUS_OCCLUDED && FAILED(hr))
 	{
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: IDXGISwapChain3::Present returned {}, returning with status 0x{:X}\r\n", hr, MGE_DX12_SWAP_CHAIN_PRESENT_FAILED).c_str());
+		LogString(std::format("IDXGISwapChain3::Present returned {}, returning with status 0x{:X}", hr, MGE_DX12_SWAP_CHAIN_PRESENT_FAILED));
 		return MGE_DX12_SWAP_CHAIN_PRESENT_FAILED;
 	}
 
@@ -757,7 +795,7 @@ MGE_STATUS DirectX12Backend::ExecuteInitCommands(GraphicsDevice* device)
 	HRESULT hr = frame->d3d12CommandList->Close();
 	if (FAILED(hr))
 	{
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: ID3D12CommandList::Close returned {}, returning with status 0x{:X}\r\n", hr, MGE_DX12_CLOSE_COMMAND_LIST_FAILED).c_str());
+		LogString(std::format("ID3D12CommandList::Close returned {}, returning with status 0x{:X}", hr, MGE_DX12_CLOSE_COMMAND_LIST_FAILED));
 		return MGE_DX12_CLOSE_COMMAND_LIST_FAILED;
 	}
 
@@ -777,7 +815,7 @@ MGE_STATUS DirectX12Backend::ExecuteInitCommands(GraphicsDevice* device)
 
 	if (FAILED(hr))
 	{
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: ID3D12CommandQueue::Signal returned {}, returning with status 0x{:X}\r\n", hr, MGE_DX12_SIGNAL_COMMAND_FENCE_FAILED).c_str());
+		LogString(std::format("ID3D12CommandQueue::Signal returned {}, returning with status 0x{:X}", hr, MGE_DX12_SIGNAL_COMMAND_FENCE_FAILED));
 		return MGE_DX12_SIGNAL_COMMAND_FENCE_FAILED;
 	}
 
@@ -788,7 +826,7 @@ MGE_STATUS DirectX12Backend::ExecuteInitCommands(GraphicsDevice* device)
 	hr = d3d12CommandFence->SetEventOnCompletion(fenceValue, fenceEvent);
 	if (FAILED(hr))
 	{
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: ID3D12Fence::SetEventOnCompletion returned {}, returning with status 0x{:X}\r\n", hr, MGE_DX12_SET_FENCE_EVENT_ON_COMPLETION_FAILED).c_str());
+		LogString(std::format("ID3D12Fence::SetEventOnCompletion returned {}, returning with status 0x{:X}", hr, MGE_DX12_SET_FENCE_EVENT_ON_COMPLETION_FAILED));
 		return MGE_DX12_SET_FENCE_EVENT_ON_COMPLETION_FAILED;
 	}
 
@@ -796,13 +834,79 @@ MGE_STATUS DirectX12Backend::ExecuteInitCommands(GraphicsDevice* device)
 
 	if (waitRes != WAIT_OBJECT_0)
 	{
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: WaitForSingleObject returned {}, returning with status 0x{:X}\r\n", waitRes, MGE_WIN32_WAIT_FOR_SINGLE_OBJECT_FAILED).c_str());
+		LogString(std::format("WaitForSingleObject returned {}, returning with status 0x{:X}", waitRes, MGE_WIN32_WAIT_FOR_SINGLE_OBJECT_FAILED));
 		return MGE_WIN32_WAIT_FOR_SINGLE_OBJECT_FAILED;
 	}
 
 	if (d3d12CommandFence->GetCompletedValue() == UINT64_MAX) return MGE_DEVICE_REMOVED;
 
 	frame->fenceValue = fenceValue;
+
+	return MGE_SUCCESS;
+}
+
+MGE_STATUS DirectX12Backend::ResizeSwapchain(GraphicsDevice* device, glm::u32vec2 newSize)
+{
+	// Ensure that the GPU is idle
+	MGE_STATUS mgeStatus = WaitForDeviceIdle(device);
+	if (MGE_ERROR(mgeStatus)) return mgeStatus;
+
+	// Update the surfaceResolution inside the device
+
+	device->renderProps.surfaceResolution = { newSize.x, newSize.y };
+
+	// Release all backbuffer resources
+	for (size_t i = 0; i < device->renderProps.swapchainBufferCount; i++)
+	{
+		DX12BackBufferResource* backBuffer = &backBuffers[i];
+		backBuffer->backBuffer.Reset();
+		backBuffer->depthBuffer.Reset();
+
+		*backBuffer = {};
+	}
+
+	// Resize the swapchain buffers
+
+	UINT swapChainFlags = 0;
+	if (device->renderProps.presentMode == PRESENT_MODE_IMMEDIATE)
+		swapChainFlags |= DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
+
+	HRESULT hr = dxgiSwapChain->ResizeBuffers(0, newSize.x, newSize.y, DXGI_FORMAT_UNKNOWN, swapChainFlags);
+	if (FAILED(hr))
+	{
+		LogString(std::format("IDXGISwapChain3::ResizeBuffers returned {}, returning with status 0x{:X}", hr, MGE_DX12_SWAPCHAIN_RESIZE_BUFFERS_FAILED));
+		return MGE_DX12_SWAPCHAIN_RESIZE_BUFFERS_FAILED;
+	}
+
+	// Create RTVs for the new backbuffers
+
+	mgeStatus = CreateBackBufferResources(device);
+	if (MGE_ERROR(mgeStatus)) return mgeStatus;
+
+	for (size_t i = 0; i < device->renderProps.swapchainBufferCount; i++)
+	{
+		DX12BackBufferResource* backBuffer = &backBuffers[i];
+		backBuffer->currentBackBufferResourceState = D3D12_RESOURCE_STATE_PRESENT;
+		backBuffer->fenceValue = 0;
+	}
+
+	currentBackBufferIndex = dxgiSwapChain->GetCurrentBackBufferIndex();
+
+	// If using depth buffers, recreate them and their DSVs
+
+	if (device->renderProps.useDepthBuffer)
+	{
+		mgeStatus = CreateDepthBuffers(device);
+		if (MGE_ERROR(mgeStatus)) return mgeStatus;
+	}
+
+	// Update the viewport and scissor rect values
+
+	d3d12Viewport.Width = static_cast<float>(newSize.x);
+	d3d12Viewport.Height = static_cast<float>(newSize.y);
+
+	d3d12ScissorRect.right = newSize.x;
+	d3d12ScissorRect.bottom = newSize.y;
 
 	return MGE_SUCCESS;
 }
@@ -822,7 +926,7 @@ MGE_STATUS DirectX12Backend::ExecuteCommandList(GraphicsDevice* device)
 	HRESULT hr = frame->d3d12CommandList->Close();
 	if (FAILED(hr))
 	{
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: ID3D12CommandList::Close returned {}, returning with status 0x{:X}\r\n", hr, MGE_DX12_CLOSE_COMMAND_LIST_FAILED).c_str());
+		LogString(std::format("ID3D12CommandList::Close returned {}, returning with status 0x{:X}", hr, MGE_DX12_CLOSE_COMMAND_LIST_FAILED));
 		return MGE_DX12_CLOSE_COMMAND_LIST_FAILED;
 	}
 
@@ -841,7 +945,7 @@ MGE_STATUS DirectX12Backend::ExecuteCommandList(GraphicsDevice* device)
 	hr = d3d12CommandQueue->Signal(d3d12CommandFence.Get(), fenceValue);
 	if (FAILED(hr))
 	{
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: ID3D12CommandQueue::Signal returned {}, returning with status 0x{:X}\r\n", hr, MGE_DX12_SIGNAL_COMMAND_FENCE_FAILED).c_str());
+		LogString(std::format("ID3D12CommandQueue::Signal returned {}, returning with status 0x{:X}", hr, MGE_DX12_SIGNAL_COMMAND_FENCE_FAILED));
 		return MGE_DX12_SIGNAL_COMMAND_FENCE_FAILED;
 	}
 
@@ -890,9 +994,46 @@ MGE_STATUS DirectX12Backend::ClearDepthBuffer(GraphicsDevice* device)
 	D3D12_CPU_DESCRIPTOR_HANDLE dsvHandle = d3d12DSVDescriptorHeap->GetCPUDescriptorHandleForHeapStart();
 	dsvHandle.ptr += currentBackBufferIndex * dsvDescriptorSize;
 
-	frames[currentFrameIdx].d3d12CommandList->ClearDepthStencilView(dsvHandle, D3D12_CLEAR_FLAG_DEPTH, device->surfaceProps.depthBufferClearValue, 0, 0, nullptr);
+	frames[currentFrameIdx].d3d12CommandList->ClearDepthStencilView(dsvHandle, D3D12_CLEAR_FLAG_DEPTH, device->renderProps.depthBufferClearValue, 0, 0, nullptr);
 
 	return MGE_SUCCESS;
+}
+
+#pragma endregion
+
+#pragma region Utility functions
+
+void CALLBACK DirectX12Backend::D3D12DebugCallback(D3D12_MESSAGE_CATEGORY category, D3D12_MESSAGE_SEVERITY severity, D3D12_MESSAGE_ID id, LPCSTR desc, void* ctx)
+{
+	FILE* file = reinterpret_cast<FILE*>(ctx);
+
+	LogLevel logLevel = {};
+
+	switch (severity)
+	{
+	case D3D12_MESSAGE_SEVERITY_CORRUPTION: 
+	case D3D12_MESSAGE_SEVERITY_ERROR: logLevel = LOG_LEVEL_ERROR; break;
+	case D3D12_MESSAGE_SEVERITY_WARNING: logLevel = LOG_LEVEL_WARNING; break;
+	case D3D12_MESSAGE_SEVERITY_INFO: 
+	case D3D12_MESSAGE_SEVERITY_MESSAGE: logLevel = LOG_LEVEL_INFO; break;
+	default: logLevel = LOG_LEVEL_ERROR;
+	};
+
+	if (!file)
+	{
+		LogString(desc, logLevel, LOG_OUTPUT_TYPE_DEFAULT);
+		return;
+	}
+	else if (file == stdout || file == stderr)
+	{
+		LogString(desc, logLevel, LOG_OUTPUT_TYPE_STDIO);
+		return;
+	}
+	else
+	{
+		LogString(desc, logLevel, LOG_OUTPUT_TYPE_FILE, file);
+		return;
+	}
 }
 
 #pragma endregion

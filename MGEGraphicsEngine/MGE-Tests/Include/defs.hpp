@@ -23,4 +23,8 @@ struct GlobalContext
 	std::shared_ptr<MGE::MGEEngine> engine;
 
 	MGE::GraphicsDevice* device;
+
+	glm::u32vec2 pendingSize;
+	bool resizePending = false;
+	bool currentlyResizing = false;
 };

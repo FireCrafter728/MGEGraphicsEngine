@@ -38,6 +38,9 @@ namespace MGE
 		// NOTE: For OpenGL and DirectX11 this has no effect as those APIs don't support explicit command lists/buffers(or immediate device context is being used instead of deferred).
 		MGE_STATUS ExecuteInitCommands(GraphicsDevice* device);
 
+		// Resize the swapchain to the new size of the window
+		MGE_STATUS ResizeSwapchain(GraphicsDevice* device, glm::u32vec2 newSize);
+
 		// ---------------- //
 		// Drawing commands //
 		// ---------------- //

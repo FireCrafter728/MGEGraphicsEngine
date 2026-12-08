@@ -31,12 +31,17 @@ namespace MGE
 		MGE_STATUS BeginFrame(GraphicsDevice* device); // Setup the swapchain images for render commands
 		MGE_STATUS Present(GraphicsDevice* device); // Swap swapchain buffers
 		MGE_STATUS ExecuteInitCommands(GraphicsDevice* device); // Execute the initialization commands in the command list
+		MGE_STATUS ResizeSwapchain(GraphicsDevice* device, glm::u32vec2 newSize);
 
 		MGE_STATUS ClearScreen(GraphicsDevice* device, glm::u8vec4 clearColorRGBA32); // Clear the screen to a clear color
 		MGE_STATUS ClearDepthBuffer(GraphicsDevice* device); // Clear the depth buffer
 	private:
 		// Private functions
 		MGE_STATUS ExecuteCommandList(GraphicsDevice* device);
+		static void CALLBACK D3D12DebugCallback(D3D12_MESSAGE_CATEGORY category, D3D12_MESSAGE_SEVERITY severity, D3D12_MESSAGE_ID id, LPCSTR desc, void* ctx);
+
+		MGE_STATUS CreateBackBufferResources(GraphicsDevice* device);
+		MGE_STATUS CreateDepthBuffers(GraphicsDevice* device);
 
 	private:
 		// Core D3D12/DXGI pointers
@@ -45,7 +50,7 @@ namespace MGE
 
 		// Frame-in-flight and command stuff
 		ComPtr<ID3D12CommandQueue> d3d12CommandQueue = nullptr;
-		DX12FrameResource frames[FRAMES_IN_FLIGHT] = {};
+		std::vector<DX12FrameResource> frames;
 
 		size_t currentFrameIdx = 0;
 		uint64_t nextFenceValue = 1;
@@ -53,9 +58,9 @@ namespace MGE
 		HANDLE fenceEvent = nullptr;
 
 		// DXGI Swapchain, RTVs and Depth Buffers/DSVs
-		ComPtr<IDXGISwapChain3> dxgiSwapChain;
-		ComPtr<ID3D12DescriptorHeap> d3d12RTVDescriptorHeap;
-		ComPtr<ID3D12DescriptorHeap> d3d12DSVDescriptorHeap;
+		ComPtr<IDXGISwapChain3> dxgiSwapChain = nullptr;
+		ComPtr<ID3D12DescriptorHeap> d3d12RTVDescriptorHeap = nullptr;
+		ComPtr<ID3D12DescriptorHeap> d3d12DSVDescriptorHeap = nullptr;
 		std::vector<DX12BackBufferResource> backBuffers;
 		size_t currentBackBufferIndex = 0;
 
@@ -65,5 +70,8 @@ namespace MGE
 		// Cached viewport and scissor rects
 		D3D12_VIEWPORT d3d12Viewport = {};
 		D3D12_RECT d3d12ScissorRect = {};
+
+		ComPtr<ID3D12InfoQueue1> d3d12InfoQueue = nullptr;
+		DWORD msgCallbackCookie = 0;
 	};
 }

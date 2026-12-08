@@ -122,31 +122,26 @@ MGE_STATUS MGEEngine::InitializeDevice(const MGEInitDesc* initDesc, GraphicsDevi
 	}
 	};
 
-	// Validate the Window API parameters
-	device->windowAPI = initDesc->windowAPI;
-	if (device->windowAPI != WINDOW_API_WIN32)
-	{
-		DestroyDevice(&device);
-		return MGE_UNKNOWN_WINDOW_API;
-	}
+	// Validate the Win32 parameters and store them
 
-	if (!initDesc->win32Params.hInstance || !initDesc->win32Params.windowHandle)
+	if (!initDesc->hInstance || !initDesc->hWnd)
 	{
 		DestroyDevice(&device);
 		return MGE_INVALID_PARAMETER;
 	}
 
-	device->win32Params = initDesc->win32Params;
+	device->hInstance = initDesc->hInstance;
+	device->hWnd = initDesc->hWnd;
 
 	// Store the debug layer information
 	device->debugLayers = initDesc->enableDebugLayers;
-	device->debugOutput = initDesc->debugOutput; // Do not validate if it's nullptr, as for some backends nullptr means use the default logging mechanizm(if one is present)
+	device->debugOutput = initDesc->debugOutput; // Do not validate if it's nullptr, as for some backends nullptr means use the default logging mechanizm
 
-	// Store surface properties
-	device->surfaceProps = initDesc->surfaceProps;
+	// Store rendering properties
+	device->renderProps = initDesc->renderProps;
 
 	// Verify that the present mode is supported by the graphics API
-	switch (device->surfaceProps.presentMode)
+	switch (device->renderProps.presentMode)
 	{
 	case PRESENT_MODE_MAILBOX:
 	case PRESENT_MODE_FIFO_RELAXED:
@@ -157,6 +152,11 @@ MGE_STATUS MGEEngine::InitializeDevice(const MGEInitDesc* initDesc, GraphicsDevi
 	case PRESENT_MODE_UNKNOWN: return MGE_UNSUPPORTED_PRESENT_MODE;
 	default: break;
 	}
+
+	// Verify the swapchain framebuffer count and the frames in flight variables
+
+	if (device->renderProps.swapchainBufferCount < 2) return MGE_INVALID_SWAPCHAIN_FRAMEBUFFER_COUNT;
+	if (device->renderProps.framesInFlight == 0) return MGE_INVALID_FRAMES_IN_FLIGHT_COUNT;
 
 	// Allocate memory and execute the initialization for the Graphics Backend
 	switch (device->graphicsAPI)
@@ -369,6 +369,21 @@ MGE_STATUS MGEEngine::ExecuteInitCommands(GraphicsDevice* device)
 	return MGE_INVALID_PARAMETER;
 }
 
+MGE_STATUS MGEEngine::ResizeSwapchain(GraphicsDevice* device, glm::u32vec2 newSize)
+{
+	if (!device || !device->backendPtr || newSize.x == 0 || newSize.y == 0) return MGE_INVALID_PARAMETER;
+
+	switch (device->graphicsAPI)
+	{
+	case GRAPHICS_API_OPENGL: return reinterpret_cast<OpenGLBackend*>(device->backendPtr)->ResizeSwapchain(device, newSize);
+	case GRAPHICS_API_DIRECTX11: return reinterpret_cast<DirectX11Backend*>(device->backendPtr)->ResizeSwapchain(device, newSize);
+	case GRAPHICS_API_DIRECTX12: return reinterpret_cast<DirectX12Backend*>(device->backendPtr)->ResizeSwapchain(device, newSize);
+	case GRAPHICS_API_VULKAN: return reinterpret_cast<VulkanBackend*>(device->backendPtr)->ResizeSwapchain(device, newSize);
+	}
+
+	return MGE_INVALID_PARAMETER;
+}
+
 MGE_STATUS MGEEngine::ClearScreen(GraphicsDevice* device, glm::u8vec4 clearColorRGBA32)
 {
 	if (!device || !device->backendPtr) return MGE_INVALID_PARAMETER;
@@ -389,7 +404,7 @@ MGE_STATUS MGEEngine::ClearDepthBuffer(GraphicsDevice* device)
 	if (!device || !device->backendPtr) return MGE_INVALID_PARAMETER;
 
 	// Ensure the depth buffer is enabled
-	if (!device->surfaceProps.useDepthBuffer) return MGE_UNSUPPORTED;
+	if (!device->renderProps.useDepthBuffer) return MGE_UNSUPPORTED;
 
 	switch (device->graphicsAPI)
 	{
@@ -416,7 +431,6 @@ std::string MGEEngine::ConvertStatusToStr(MGE_STATUS status)
 	case MGE_UNKNOWN_GRAPHICS_API: return "MGE_UNKNOWN_GRAPHICS_API";
 	case MGE_UNKNOWN_GRAPHICS_API_MAJOR_VERSION: return "MGE_UNKNOWN_GRAPHICS_API_MAJOR_VERSION";
 	case MGE_UNKNOWN_GRAPHICS_API_MINOR_VERSION: return "MGE_UNKNOWN_GRAPHICS_API_MINOR_VERSION";
-	case MGE_UNKNOWN_WINDOW_API: return "MGE_UNKNOWN_WINDOW_API";
 
 	case MGE_WIN32_WINDOW_REGISTRATION_FAILED: return "MGE_WIN32_WINDOW_REGISTRATION_FAILED";
 	case MGE_WIN32_WINDOW_CREATION_FAILED: return "MGE_WIN32_WINDOW_CREATION_FAILED";
@@ -426,13 +440,16 @@ std::string MGEEngine::ConvertStatusToStr(MGE_STATUS status)
 	case MGE_WIN32_WAIT_FOR_SINGLE_OBJECT_FAILED: return "MGE_WIN32_WAIT_FOR_SINGLE_OBJECT_FAILED";
 
 	case MGE_UNSUPPORTED_FORMAT: return "MGE_UNSUPPORTED_FORMAT";
-	case MGE_UNSUPPORTED_WINDOW_API: return "MGE_UNSUPPORTED_WINDOW_API";
 	case MGE_UNSUPPORTED_PRESENT_MODE: return "MGE_UNSUPPORTED_PRESENT_MODE";
 	case MGE_UNSUPPORTED_GRAPHICS_API_VERSION: return "MGE_UNSUPPORTED_GRAPHICS_API_VERSION";
+
+	case MGE_INVALID_SWAPCHAIN_FRAMEBUFFER_COUNT: return "MGE_INVALID_SWAPCHAIN_FRAMEBUFFER_COUNT";
+	case MGE_INVALID_FRAMES_IN_FLIGHT_COUNT: return "MGE_INVALID_FRAMES_IN_FLIGHT_COUNT";
 
 	case MGE_OPENGL_SET_PIXEL_FORMAT_FAILED: return "MGE_OPENGL_SET_PIXEL_FORMAT_FAILED";
 	case MGE_OPENGL_CHOOSE_PIXEL_FORMAT_FAILED: return "MGE_OPENGL_CHOOSE_PIXEL_FORMAT_FAILED";
 	case MGE_OPENGL_DESCRIBE_PIXEL_FORMAT_FAILED: return "MGE_OPENGL_DESCRIBE_PIXEL_FORMAT_FAILED";
+	case MGE_OPENGL_WAIT_FOR_DEVICE_IDLE_FAILED: return "MGE_OPENGL_WAIT_FOR_DEVICE_IDLE_FAILED";
 
 	case MGE_OPENGL_WGL_CREATE_CONTEXT_FAILED: return "MGE_OPENGL_WGL_CREATE_CONTEXT_FAILED";
 	case MGE_OPENGL_WGL_MAKE_CURRENT_FAILED: return "MGE_OPENGL_WGL_MAKE_CURRENT_FAILED";
@@ -455,6 +472,8 @@ std::string MGEEngine::ConvertStatusToStr(MGE_STATUS status)
 	case MGE_DX11_CREATE_DEPTH_STENCIL_VIEW_FAILED: return "MGE_DX11_CREATE_DEPTH_STENCIL_VIEW_FAILED";
 	case MGE_DX11_PRESENT_FAILED: return "MGE_DX11_PRESENT_FAILED";
 	case MGE_DX11_CREATE_QUERY_FAILED: return "MGE_DX11_CREATE_QUERY_FAILED";
+	case MGE_DX11_INVALID_MESSAGE_SEVERITY: return "MGE_DX11_INVALID_MESSAGE_SEVERITY";
+	case MGE_DX11_SWAPCHAIN_RESIZE_BUFFERS_FAILED: return "MGE_DX11_SWAPCHAIN_RESIZE_BUFFERS_FAILED";
 
 	case MGE_DX12_CREATE_DXGI_FACTORY_FAILED: return "MGE_DX12_CREATE_DXGI_FACTORY_FAILED";
 	case MGE_DX12_GET_ADAPTER_DESC1_FAILED: return "MGE_DX12_GET_ADAPTER_DESC1_FAILED";
@@ -476,6 +495,9 @@ std::string MGEEngine::ConvertStatusToStr(MGE_STATUS status)
 	case MGE_DX12_SIGNAL_COMMAND_FENCE_FAILED: return "MGE_DX12_SIGNAL_COMMAND_FENCE_FAILED";
 	case MGE_DX12_SET_FENCE_EVENT_ON_COMPLETION_FAILED: return "MGE_DX12_SET_FENCE_EVENT_ON_COMPLETION_FAILED";
 	case MGE_DX12_SWAP_CHAIN_PRESENT_FAILED: return "MGE_DX12_SWAP_CHAIN_PRESENT_FAILED";
+	case MGE_DX12_QUERY_INTERFACE_FAILED: return "MGE_DX12_QUERY_INTERFACE_FAILED";
+	case MGE_DX12_REGISTER_MESSAGE_CALLBACK_FAILED: return "MGE_DX12_REGISTER_MESSAGE_CALLBACK_FAILED";
+	case MGE_DX12_SWAPCHAIN_RESIZE_BUFFERS_FAILED: return "MGE_DX12_SWAPCHAIN_RESIZE_BUFFERS_FAILED";
 
 	case MGE_VULKAN_GET_INSTANCE_EXTENSION_COUNT_FAILED: return "MGE_VULKAN_GET_INSTANCE_EXTENSION_COUNT_FAILED";
 	case MGE_VULKAN_GET_INSTANCE_EXTENSIONS_FAILED: return "MGE_VULKAN_GET_INSTANCE_EXTENSIONS_FAILED";
@@ -517,6 +539,7 @@ std::string MGEEngine::ConvertStatusToStr(MGE_STATUS status)
 	case MGE_VULKAN_SWAPCHAIN_OUT_OF_DATE: return "MGE_VULKAN_SWAPCHAIN_OUT_OF_DATE";
 	case MGE_VULKAN_PRESENT_FAILED: return "MGE_VULKAN_PRESENT_FAILED";
 	case MGE_VULKAN_LOAD_INSTANCE_FUNCTION_FAILED: return "MGE_VULKAN_LOAD_INSTANCE_FUNCTION_FAILED";
+	case MGE_VULKAN_CREATE_DEBUG_UTILS_FAILED: return "MGE_VULKAN_CREATE_DEBUG_UTILS_FAILED";
 
 	case MGE_VMA_CREATE_ALLOCATOR_FAILED: return "MGE_VMA_CREATE_ALLOCATOR_FAILED";
 	case MGE_VMA_CREATE_IMAGE_FAILED: return "MGE_VMA_CREATE_IMAGE_FAILED";

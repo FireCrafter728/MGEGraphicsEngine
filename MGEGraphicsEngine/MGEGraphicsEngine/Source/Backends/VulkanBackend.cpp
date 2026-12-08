@@ -1,5 +1,7 @@
 #include <Private\Backends\VulkanBackend.hpp>
 
+#include <Private\Utility\Logger.hpp>
+
 using namespace MGE;
 
 // Helper macro that returns true if status == VK_SUCCESS, false if status != VK_SUCCESS
@@ -38,16 +40,7 @@ MGE_STATUS VulkanBackend::InitializeBackend(GraphicsDevice* device)
 	// Store all of the instance extensions
 	std::vector<const char*> instanceExtensions;
 	instanceExtensions.push_back(VK_KHR_SURFACE_EXTENSION_NAME); // Mandatory extension, allows us to draw on the window surface
-
-	switch (device->windowAPI)
-	{
-	case WINDOW_API_WIN32:
-	{
-		instanceExtensions.push_back(VK_KHR_WIN32_SURFACE_EXTENSION_NAME);
-		break;
-	};
-	default: return MGE_UNKNOWN_WINDOW_API;
-	};
+	instanceExtensions.push_back(VK_KHR_WIN32_SURFACE_EXTENSION_NAME); // Allows to create a Win32 surface
 
 	switch (device->APIMinorVersion)
 	{
@@ -58,6 +51,8 @@ MGE_STATUS VulkanBackend::InitializeBackend(GraphicsDevice* device)
 	}
 	default: break;
 	}
+
+	if (device->debugLayers) instanceExtensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
 
 	//
 	// Ensure that the requested extensions are supported by Vulkan
@@ -73,7 +68,7 @@ MGE_STATUS VulkanBackend::InitializeBackend(GraphicsDevice* device)
 		status = vkEnumerateInstanceExtensionProperties(nullptr, &extensionCount, nullptr); // Query the extension count
 		if (VK_ERROR(status))
 		{
-			OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: vkEnumerateInstanceExtensionProperties returned {}, returning with status 0x{:X}\r\n", status, MGE_VULKAN_GET_INSTANCE_EXTENSION_COUNT_FAILED).c_str());
+			LogString(std::format("vkEnumerateInstanceExtensionProperties returned {}, returning with status 0x{:X}", status, MGE_VULKAN_GET_INSTANCE_EXTENSION_COUNT_FAILED));
 			return MGE_VULKAN_GET_INSTANCE_EXTENSION_COUNT_FAILED;
 		}
 
@@ -82,7 +77,7 @@ MGE_STATUS VulkanBackend::InitializeBackend(GraphicsDevice* device)
 		status = vkEnumerateInstanceExtensionProperties(nullptr, &extensionCount, availableExtensions.data()); // Get the actual extension properties
 		if (VK_ERROR(status))
 		{
-			OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: vkEnumerateInstanceExtensionProperties returned {}, returning with status 0x{:X}\r\n", status, MGE_VULKAN_GET_INSTANCE_EXTENSIONS_FAILED).c_str());
+			LogString(std::format("vkEnumerateInstanceExtensionProperties returned {}, returning with status 0x{:X}", status, MGE_VULKAN_GET_INSTANCE_EXTENSIONS_FAILED));
 			return MGE_VULKAN_GET_INSTANCE_EXTENSIONS_FAILED;
 		}
 
@@ -106,7 +101,7 @@ MGE_STATUS VulkanBackend::InitializeBackend(GraphicsDevice* device)
 
 			if (!found)
 			{
-				OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: Extension with the name {} isn't supported\r\n", ext).c_str());
+				LogString(std::format("Extension with the name {} isn't supported", ext));
 				return MGE_VULKAN_EXTENSION_NOT_SUPPORTED;
 			}
 		}
@@ -125,7 +120,7 @@ MGE_STATUS VulkanBackend::InitializeBackend(GraphicsDevice* device)
 		status = vkEnumerateInstanceLayerProperties(&layerCount, nullptr); // Query the extension count
 		if (VK_ERROR(status))
 		{
-			OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: vkEnumerateInstanceLayerProperties returned {}, returning with status 0x{:X}\r\n", status, MGE_VULKAN_GET_INSTANCE_LAYER_COUNT_FAILED).c_str());
+			LogString(std::format("vkEnumerateInstanceLayerProperties returned {}, returning with status 0x{:X}", status, MGE_VULKAN_GET_INSTANCE_LAYER_COUNT_FAILED));
 			return MGE_VULKAN_GET_INSTANCE_LAYER_COUNT_FAILED;
 		}
 
@@ -134,7 +129,7 @@ MGE_STATUS VulkanBackend::InitializeBackend(GraphicsDevice* device)
 		status = vkEnumerateInstanceLayerProperties(&layerCount, availableLayers.data()); // Get the actual extension properties
 		if (VK_ERROR(status))
 		{
-			OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: vkEnumerateInstanceLayerProperties returned {}, returning with status 0x{:X}\r\n", status, MGE_VULKAN_GET_INSTANCE_LAYERS_FAILED).c_str());
+			LogString(std::format("vkEnumerateInstanceLayerProperties returned {}, returning with status 0x{:X}", status, MGE_VULKAN_GET_INSTANCE_LAYERS_FAILED));
 			return MGE_VULKAN_GET_INSTANCE_LAYERS_FAILED;
 		}
 
@@ -158,7 +153,7 @@ MGE_STATUS VulkanBackend::InitializeBackend(GraphicsDevice* device)
 
 			if (!found)
 			{
-				OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: Layer with the name {} isn't supported\r\n", layer).c_str());
+				LogString(std::format("Layer with the name {} isn't supported", layer));
 				return MGE_VULKAN_LAYER_NOT_SUPPORTED;
 			}
 		}
@@ -183,7 +178,7 @@ MGE_STATUS VulkanBackend::InitializeBackend(GraphicsDevice* device)
 	status = vkCreateInstance(&instanceDesc, nullptr, &vkInstance);
 	if (VK_ERROR(status))
 	{
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: vkCreateInstance returned {}, returning with status 0x{:X}\r\n", status, MGE_VULKAN_CREATE_INSTANCE_FAILED).c_str());
+		LogString(std::format("vkCreateInstance returned {}, returning with status 0x{:X}", status, MGE_VULKAN_CREATE_INSTANCE_FAILED));
 		return MGE_VULKAN_CREATE_INSTANCE_FAILED;
 	}
 
@@ -195,32 +190,20 @@ MGE_STATUS VulkanBackend::InitializeBackend(GraphicsDevice* device)
 	if (MGE_ERROR(mgeStatus)) return mgeStatus;
 
 	//
-	// Create the VkSurface
-	// The structure depends on the used Windowing API
+	// Create the win32 VkSurface
 	//
 
-	switch (device->windowAPI)
+	VkWin32SurfaceCreateInfoKHR surfaceDesc = {};
+	surfaceDesc.sType = VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR;
+	surfaceDesc.hwnd = device->hWnd;
+	surfaceDesc.hinstance = device->hInstance;
+
+	status = vkCreateWin32SurfaceKHR(vkInstance, &surfaceDesc, nullptr, &vkSurface);
+	if (VK_ERROR(status))
 	{
-	case WINDOW_API_WIN32:
-	{
-		// Use VkWin32Surface
-
-		VkWin32SurfaceCreateInfoKHR surfaceDesc = {};
-		surfaceDesc.sType = VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR;
-		surfaceDesc.hwnd = device->win32Params.windowHandle;
-		surfaceDesc.hinstance = device->win32Params.hInstance;
-
-		status = vkCreateWin32SurfaceKHR(vkInstance, &surfaceDesc, nullptr, &vkSurface);
-		if (VK_ERROR(status))
-		{
-			OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: vkCreateWin32SurfaceKHR returned {}, returning with status 0x{:X}\r\n", status, MGE_VULKAN_CREATE_WIN32_SURFACE_FAILED).c_str());
-			return MGE_VULKAN_CREATE_WIN32_SURFACE_FAILED;
-		}
-
-		break;
+		LogString(std::format("vkCreateWin32SurfaceKHR returned {}, returning with status 0x{:X}", status, MGE_VULKAN_CREATE_WIN32_SURFACE_FAILED));
+		return MGE_VULKAN_CREATE_WIN32_SURFACE_FAILED;
 	}
-	default: return MGE_UNKNOWN_WINDOW_API;
-	};
 
 	//
 	// Select a Physical Device(GPU)
@@ -313,7 +296,7 @@ MGE_STATUS VulkanBackend::InitializeBackend(GraphicsDevice* device)
 	status = vkCreateDevice(selectedGPU.device, &deviceDesc, nullptr, &vkDevice);
 	if (VK_ERROR(status))
 	{
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: vkCreateDevice returned {}, returning with status 0x{:X}\r\n", status, MGE_VULKAN_CREATE_DEVICE_FAILED).c_str());
+		LogString(std::format("vkCreateDevice returned {}, returning with status 0x{:X}", status, MGE_VULKAN_CREATE_DEVICE_FAILED));
 		return MGE_VULKAN_CREATE_DEVICE_FAILED;
 	}
 
@@ -331,6 +314,30 @@ MGE_STATUS VulkanBackend::InitializeBackend(GraphicsDevice* device)
 	if (MGE_ERROR(mgeStatus)) return mgeStatus;
 
 	//
+	// Setup the debug layers
+	//
+
+	if (device->debugLayers)
+	{
+		VkDebugUtilsMessengerCreateInfoEXT debugMessengerDesc = {};
+
+		debugMessengerDesc.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT;
+		debugMessengerDesc.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_INFO_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
+
+		debugMessengerDesc.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT;
+
+		debugMessengerDesc.pfnUserCallback = VulkanDebugCallback;
+		debugMessengerDesc.pUserData = device->debugOutput;
+
+		status = pfnCreateDebugUtilsMessengerEXT(vkInstance, &debugMessengerDesc, nullptr, &vkDebugUtils);
+		if (VK_ERROR(status))
+		{
+			LogString(std::format("Failed to create Vulkan debug utils: {}, returning with status 0x{:X}", status, MGE_VULKAN_CREATE_DEBUG_UTILS_FAILED));
+			return MGE_VULKAN_CREATE_DEBUG_UTILS_FAILED;
+		}
+	}
+
+	//
 	// Initialize a helper Vulkan library: VMA - Virtual Memory Allocator
 	//
 
@@ -343,7 +350,7 @@ MGE_STATUS VulkanBackend::InitializeBackend(GraphicsDevice* device)
 	status = vmaCreateAllocator(&vmaDesc, &vmaAllocator);
 	if (VK_ERROR(status))
 	{
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: vmaCreateAllocator returned {}, returning with status 0x{:X}\r\n", status, MGE_VMA_CREATE_ALLOCATOR_FAILED).c_str());
+		LogString(std::format("vmaCreateAllocator returned {}, returning with status 0x{:X}", status, MGE_VMA_CREATE_ALLOCATOR_FAILED));
 		return MGE_VMA_CREATE_ALLOCATOR_FAILED;
 	}
 
@@ -359,15 +366,17 @@ MGE_STATUS VulkanBackend::InitializeBackend(GraphicsDevice* device)
 	status = vkCreateCommandPool(vkDevice, &poolDesc, nullptr, &vkCommandPool);
 	if (VK_ERROR(status))
 	{
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: vkCreateCommandPool returned {}, returning with status 0x{:X}\r\n", status, MGE_VULKAN_CREATE_COMMAND_POOL_FAILED).c_str());
+		LogString(std::format("vkCreateCommandPool returned {}, returning with status 0x{:X}", status, MGE_VULKAN_CREATE_COMMAND_POOL_FAILED));
 		return MGE_VULKAN_CREATE_COMMAND_POOL_FAILED;
 	}
+
+	frames.resize(device->renderProps.framesInFlight);
 
 	//
 	// Initialize each frame resource
 	//
 
-	for (size_t i = 0; i < FRAMES_IN_FLIGHT; i++)
+	for (size_t i = 0; i < device->renderProps.framesInFlight; i++)
 	{
 		VulkanFrameResource* frame = &frames[i];
 
@@ -381,7 +390,7 @@ MGE_STATUS VulkanBackend::InitializeBackend(GraphicsDevice* device)
 		status = vkAllocateCommandBuffers(vkDevice, &bufferDesc, &frame->vkCommandBuffer);
 		if (VK_ERROR(status))
 		{
-			OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: vkAllocateCommandBuffers for index {} returned {}, returning with status 0x{:X}\r\n", i, status, MGE_VULKAN_ALLOCATE_COMMAND_BUFFER_FAILED).c_str());
+			LogString(std::format("vkAllocateCommandBuffers for index {} returned {}, returning with status 0x{:X}", i, status, MGE_VULKAN_ALLOCATE_COMMAND_BUFFER_FAILED));
 			return MGE_VULKAN_ALLOCATE_COMMAND_BUFFER_FAILED;
 		}
 
@@ -393,16 +402,7 @@ MGE_STATUS VulkanBackend::InitializeBackend(GraphicsDevice* device)
 		status = vkCreateSemaphore(vkDevice, &semaphoreDesc, nullptr, &frame->imageAvailableSemaphore);
 		if (VK_ERROR(status))
 		{
-			OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: vkCreateSemaphore for index {} returned {}, returning with status 0x{:X}\r\n", i, status, MGE_VULKAN_CREATE_SEMAPHORE_FAILED).c_str());
-			return MGE_VULKAN_CREATE_SEMAPHORE_FAILED;
-		}
-
-		// Create the render finished semaphore
-
-		status = vkCreateSemaphore(vkDevice, &semaphoreDesc, nullptr, &frame->renderFinishedSemaphore);
-		if (VK_ERROR(status))
-		{
-			OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: vkCreateSemaphore for index {} returned {}, returning with status 0x{:X}\r\n", i, status, MGE_VULKAN_CREATE_SEMAPHORE_FAILED).c_str());
+			LogString(std::format("vkCreateSemaphore for index {} returned {}, returning with status 0x{:X}", i, status, MGE_VULKAN_CREATE_SEMAPHORE_FAILED));
 			return MGE_VULKAN_CREATE_SEMAPHORE_FAILED;
 		}
 
@@ -415,7 +415,7 @@ MGE_STATUS VulkanBackend::InitializeBackend(GraphicsDevice* device)
 		status = vkCreateFence(vkDevice, &fenceDesc, nullptr, &frame->inFlightFence);
 		if (VK_ERROR(status))
 		{
-			OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: vkCreateFence for index {} returned {}, returning with status 0x{:X}\r\n", i, status, MGE_VULKAN_CREATE_FENCE_FAILED).c_str());
+			LogString(std::format("vkCreateFence for index {} returned {}, returning with status 0x{:X}", i, status, MGE_VULKAN_CREATE_FENCE_FAILED));
 			return MGE_VULKAN_CREATE_FENCE_FAILED;
 		}
 	}
@@ -430,25 +430,17 @@ MGE_STATUS VulkanBackend::InitializeBackend(GraphicsDevice* device)
 	else
 	{
 		RECT clientRect = {};
-		switch (device->windowAPI)
-		{
-		case WINDOW_API_WIN32:
-		{
-			GetClientRect(device->win32Params.windowHandle, &clientRect);
+		GetClientRect(device->hWnd, &clientRect);
 
-			uint32_t width = static_cast<uint32_t>(clientRect.right - clientRect.left);
-			uint32_t height = static_cast<uint32_t>(clientRect.bottom - clientRect.top);
+		uint32_t width = static_cast<uint32_t>(clientRect.right - clientRect.left);
+		uint32_t height = static_cast<uint32_t>(clientRect.bottom - clientRect.top);
 
-			surfaceExtent.width = std::clamp(width, selectedGPU.surfaceCaps.minImageExtent.width, selectedGPU.surfaceCaps.maxImageExtent.width);
-			surfaceExtent.height = std::clamp(height, selectedGPU.surfaceCaps.minImageExtent.height, selectedGPU.surfaceCaps.maxImageExtent.height);
-			break;
-		}
-		default: return MGE_UNSUPPORTED_WINDOW_API;
-		};
+		surfaceExtent.width = std::clamp(width, selectedGPU.surfaceCaps.minImageExtent.width, selectedGPU.surfaceCaps.maxImageExtent.width);
+		surfaceExtent.height = std::clamp(height, selectedGPU.surfaceCaps.minImageExtent.height, selectedGPU.surfaceCaps.maxImageExtent.height);
 	}
 
 	vkPresentMode = {};
-	switch (device->surfaceProps.presentMode)
+	switch (device->renderProps.presentMode)
 	{
 	case PRESENT_MODE_FIFO: vkPresentMode = VK_PRESENT_MODE_FIFO_KHR; break;
 	case PRESENT_MODE_IMMEDIATE: vkPresentMode = VK_PRESENT_MODE_IMMEDIATE_KHR; break;
@@ -460,7 +452,7 @@ MGE_STATUS VulkanBackend::InitializeBackend(GraphicsDevice* device)
 	VkSwapchainCreateInfoKHR swapchainDesc = {};
 	swapchainDesc.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
 	swapchainDesc.surface = vkSurface;
-	swapchainDesc.minImageCount = device->surfaceProps.swapchainBufferCount;
+	swapchainDesc.minImageCount = device->renderProps.swapchainBufferCount;
 	swapchainDesc.imageFormat = selectedGPU.surfaceFormat.format;
 	swapchainDesc.imageColorSpace = selectedGPU.surfaceFormat.colorSpace;
 	swapchainDesc.imageExtent = surfaceExtent;
@@ -476,7 +468,7 @@ MGE_STATUS VulkanBackend::InitializeBackend(GraphicsDevice* device)
 	status = vkCreateSwapchainKHR(vkDevice, &swapchainDesc, nullptr, &vkSwapchain);
 	if (VK_ERROR(status))
 	{
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: vkCreateSwapchainKHR returned {}, returning with status 0x{:X}\r\n", status, MGE_VULKAN_CREATE_SWAPCHAIN_FAILED).c_str());
+		LogString(std::format("vkCreateSwapchainKHR returned {}, returning with status 0x{:X}", status, MGE_VULKAN_CREATE_SWAPCHAIN_FAILED));
 		return MGE_VULKAN_CREATE_SWAPCHAIN_FAILED;
 	}
 
@@ -490,7 +482,7 @@ MGE_STATUS VulkanBackend::InitializeBackend(GraphicsDevice* device)
 	status = vkBeginCommandBuffer(frames[currentFrameIndex].vkCommandBuffer, &cmdBeginDesc);
 	if (VK_ERROR(status))
 	{
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: vkBeginCommandBuffer returned {}, returning with status 0x{:X}\r\n", status, MGE_VULKAN_BEGIN_COMMAND_BUFFER_FAILED).c_str());
+		LogString(std::format("vkBeginCommandBuffer returned {}, returning with status 0x{:X}", status, MGE_VULKAN_BEGIN_COMMAND_BUFFER_FAILED));
 		return MGE_VULKAN_BEGIN_COMMAND_BUFFER_FAILED;
 	}
 
@@ -498,151 +490,30 @@ MGE_STATUS VulkanBackend::InitializeBackend(GraphicsDevice* device)
 	// Acquire the swapchain images and create image views
 	//
 
-	backBuffers.resize(device->surfaceProps.swapchainBufferCount);
+	backBuffers.resize(device->renderProps.swapchainBufferCount);
 
 	// Additionally, make sure that the actual created image count matches the requested
 	uint32_t imageCount = 0;
 	status = vkGetSwapchainImagesKHR(vkDevice, vkSwapchain, &imageCount, nullptr);
 	if (VK_ERROR(status))
 	{
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: vkGetSwapchainImagesKHR returned {}, returning with status 0x{:X}\r\n", status, MGE_VULKAN_GET_SWAPCHAIN_IMAGE_COUNT_FAILED).c_str());
+		LogString(std::format("vkGetSwapchainImagesKHR returned {}, returning with status 0x{:X}", status, MGE_VULKAN_GET_SWAPCHAIN_IMAGE_COUNT_FAILED));
 		return MGE_VULKAN_GET_SWAPCHAIN_IMAGE_COUNT_FAILED;
 	}
 
-	if (imageCount != device->surfaceProps.swapchainBufferCount) return MGE_VULKAN_NOT_ENOUGH_SWAPCHAIN_IMAGES_CREATED;
+	if (imageCount != device->renderProps.swapchainBufferCount) return MGE_VULKAN_NOT_ENOUGH_SWAPCHAIN_IMAGES_CREATED;
 
-	// Have a temporary vector of swapchain images, later we'll move it to the backBuffers vector
-	std::vector<VkImage> swapchainImages(imageCount);
-	
-	status = vkGetSwapchainImagesKHR(vkDevice, vkSwapchain, &imageCount, swapchainImages.data());
-	if (VK_ERROR(status))
-	{
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: vkGetSwapchainImagesKHR returned {}, returning with status 0x{:X}\r\n", status, MGE_VULKAN_GET_SWAPCHAIN_IMAGES_FAILED).c_str());
-		return MGE_VULKAN_GET_SWAPCHAIN_IMAGES_FAILED;
-	}
-
-	for (size_t i = 0; i < device->surfaceProps.swapchainBufferCount; i++)
-	{
-		VulkanBackBufferResource* backBuffer = &backBuffers[i];
-
-		backBuffer->backBufferImage = swapchainImages[i];
-
-		// Create the swapchain image view
-		VkImageViewCreateInfo iViewDesc = {};
-		iViewDesc.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-		iViewDesc.image = backBuffer->backBufferImage;
-		iViewDesc.viewType = VK_IMAGE_VIEW_TYPE_2D;
-		iViewDesc.format = selectedGPU.surfaceFormat.format;
-		iViewDesc.components.r = VK_COMPONENT_SWIZZLE_IDENTITY;
-		iViewDesc.components.g = VK_COMPONENT_SWIZZLE_IDENTITY;
-		iViewDesc.components.b = VK_COMPONENT_SWIZZLE_IDENTITY;
-		iViewDesc.components.a = VK_COMPONENT_SWIZZLE_IDENTITY;
-
-		iViewDesc.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-		iViewDesc.subresourceRange.baseMipLevel = 0;
-		iViewDesc.subresourceRange.levelCount = 1;
-		iViewDesc.subresourceRange.baseArrayLayer = 0;
-		iViewDesc.subresourceRange.layerCount = 1;
-
-		status = vkCreateImageView(vkDevice, &iViewDesc, nullptr, &backBuffer->backBufferView);
-		if (VK_ERROR(status))
-		{
-			OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: vkCreateImageView for index {} returned {}, returning with status 0x{:X}\r\n", i, status, MGE_VULKAN_CREATE_IMAGE_VIEW_FAILED).c_str());
-			return MGE_VULKAN_CREATE_IMAGE_VIEW_FAILED;
-		}
-
-		// Store the initial back buffer layout so the first BeginFrame call would transition it from UNDEFINED to the expected layout
-		backBuffer->backBufferLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-	}
+	mgeStatus = CreateBackBufferResources(device);
+	if (MGE_ERROR(mgeStatus)) return mgeStatus;
 
 	//
 	// If using depth buffers, create a depth image using VMA and a view for it
 	//
 
-	if (device->surfaceProps.useDepthBuffer)
+	if (device->renderProps.useDepthBuffer)
 	{
-		VkFormat depthBufferFormat = ConvertMGEFormatToVkFormat(device->surfaceProps.depthBufferFormat);
-		// Create a depth image and view for each back buffer resource
-		for (size_t i = 0; i < imageCount; i++)
-		{
-			VulkanBackBufferResource* backBuffer = &backBuffers[i];
-
-			// Create the image using VMA
-			VmaAllocationCreateInfo allocDesc = {};
-			allocDesc.usage = VMA_MEMORY_USAGE_AUTO;
-			allocDesc.priority = 1.0f;
-
-			VkImageCreateInfo dsImageDesc = {};
-			dsImageDesc.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-			dsImageDesc.imageType = VK_IMAGE_TYPE_2D;
-			dsImageDesc.format = depthBufferFormat;
-			dsImageDesc.extent = { surfaceExtent.width, surfaceExtent.height, 1 };
-			dsImageDesc.mipLevels = 1;
-			dsImageDesc.arrayLayers = 1;
-			dsImageDesc.samples = VK_SAMPLE_COUNT_1_BIT;
-			dsImageDesc.tiling = VK_IMAGE_TILING_OPTIMAL;
-			dsImageDesc.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
-			dsImageDesc.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-			dsImageDesc.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-
-			status = vmaCreateImage(vmaAllocator, &dsImageDesc, &allocDesc, &backBuffer->depthImage, &backBuffer->depthImageAlloc, nullptr);
-			if (VK_ERROR(status))
-			{
-				OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: vmaCreateImage for index {} returned {}, returning with status 0x{:X}\r\n", i, status, MGE_VMA_CREATE_IMAGE_FAILED).c_str());
-				return MGE_VMA_CREATE_IMAGE_FAILED;
-			}
-
-			// Create the image view
-			VkImageViewCreateInfo iViewDesc = {};
-			iViewDesc.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-			iViewDesc.image = backBuffer->depthImage;
-			iViewDesc.viewType = VK_IMAGE_VIEW_TYPE_2D;
-			iViewDesc.format = depthBufferFormat;
-			iViewDesc.components.r = VK_COMPONENT_SWIZZLE_IDENTITY;
-			iViewDesc.components.g = VK_COMPONENT_SWIZZLE_IDENTITY;
-			iViewDesc.components.b = VK_COMPONENT_SWIZZLE_IDENTITY;
-			iViewDesc.components.a = VK_COMPONENT_SWIZZLE_IDENTITY;
-
-			iViewDesc.subresourceRange.aspectMask = GetDepthStencilAspectFlags(depthBufferFormat);
-			iViewDesc.subresourceRange.baseMipLevel = 0;
-			iViewDesc.subresourceRange.levelCount = 1;
-			iViewDesc.subresourceRange.baseArrayLayer = 0;
-			iViewDesc.subresourceRange.layerCount = 1;
-
-			status = vkCreateImageView(vkDevice, &iViewDesc, nullptr, &backBuffer->depthImageView);
-			if (VK_ERROR(status))
-			{
-				OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: vkCreateImageView for index {} returned {}, returning with status 0x{:X}\r\n", i, status, MGE_VULKAN_CREATE_IMAGE_VIEW_FAILED).c_str());
-				return MGE_VULKAN_CREATE_IMAGE_VIEW_FAILED;
-			}
-
-			// Transition the depth buffer from LAYOUT_UNDEFINED to LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL and also some stage and access masks
-			VkImageMemoryBarrier2 barrier = {};
-			barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
-			barrier.srcStageMask = VK_PIPELINE_STAGE_2_NONE;
-			barrier.srcAccessMask = 0;
-			barrier.dstStageMask = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
-			barrier.dstAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-			barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-			barrier.newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-			barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			barrier.image = backBuffer->depthImage;
-
-			barrier.subresourceRange.aspectMask = GetDepthStencilAspectFlags(depthBufferFormat);
-			barrier.subresourceRange.baseMipLevel = 0;
-			barrier.subresourceRange.levelCount = 1;
-			barrier.subresourceRange.baseArrayLayer = 0;
-			barrier.subresourceRange.layerCount = 1;
-
-			VkDependencyInfo dependencyDesc = {};
-			dependencyDesc.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-			dependencyDesc.imageMemoryBarrierCount = 1;
-			dependencyDesc.pImageMemoryBarriers = &barrier;
-
-			if (device->APIMinorVersion > 2) vkCmdPipelineBarrier2(frames[currentFrameIndex].vkCommandBuffer, &dependencyDesc);
-			else pfnCmdPipelineBarrier2KHR(frames[currentFrameIndex].vkCommandBuffer, &dependencyDesc);
-		}
+		mgeStatus = CreateDepthBuffers(device);
+		if (MGE_ERROR(mgeStatus)) return mgeStatus;
 	}
 
 	//
@@ -671,7 +542,7 @@ MGE_STATUS VulkanBackend::InitializeBackend(GraphicsDevice* device)
 	status = vkCreateDescriptorPool(vkDevice, &descPoolDesc, nullptr, &vkDescPool);
 	if (VK_ERROR(status))
 	{
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: vkCreateImageView returned {}, returning with status 0x{:X}\r\n", status, MGE_VULKAN_CREATE_DESCRIPTOR_POOL_FAILED).c_str());
+		LogString(std::format("vkCreateImageView returned {}, returning with status 0x{:X}", status, MGE_VULKAN_CREATE_DESCRIPTOR_POOL_FAILED));
 		return MGE_VULKAN_CREATE_DESCRIPTOR_POOL_FAILED;
 	}
 
@@ -692,7 +563,7 @@ MGE_STATUS VulkanBackend::SelectPhysicalDevice(GraphicsDevice* device, std::vect
 	VkResult status = vkEnumeratePhysicalDevices(vkInstance, &physicalDeviceCount, nullptr);
 	if (VK_ERROR(status))
 	{
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: vkEnumeratePhysicalDevices returned {}, returning with status 0x{:X}\r\n", status, MGE_VULKAN_GET_PHYSICAL_DEVICE_COUNT_FAILED).c_str());
+		LogString(std::format("vkEnumeratePhysicalDevices returned {}, returning with status 0x{:X}", status, MGE_VULKAN_GET_PHYSICAL_DEVICE_COUNT_FAILED));
 		return MGE_VULKAN_GET_PHYSICAL_DEVICE_COUNT_FAILED;
 	}
 
@@ -707,7 +578,7 @@ MGE_STATUS VulkanBackend::SelectPhysicalDevice(GraphicsDevice* device, std::vect
 	status = vkEnumeratePhysicalDevices(vkInstance, &physicalDeviceCount, physicalDevices.data());
 	if (VK_ERROR(status))
 	{
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: vkEnumeratePhysicalDevices returned {}, returning with status 0x{:X}\r\n", status, MGE_VULKAN_GET_PHYSICAL_DEVICES_FAILED).c_str());
+		LogString(std::format("vkEnumeratePhysicalDevices returned {}, returning with status 0x{:X}", status, MGE_VULKAN_GET_PHYSICAL_DEVICES_FAILED));
 		return MGE_VULKAN_GET_PHYSICAL_DEVICES_FAILED;
 	}
 
@@ -719,7 +590,7 @@ MGE_STATUS VulkanBackend::SelectPhysicalDevice(GraphicsDevice* device, std::vect
 			status = vkEnumerateDeviceExtensionProperties(device, nullptr, &extensionCount, nullptr);
 			if (VK_ERROR(status))
 			{
-				OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: vkEnumerateDeviceExtensionProperties returned {}, returning with status 0x{:X}\r\n", status, MGE_VULKAN_GET_PHYSICAL_DEVICE_EXTENSION_COUNT_FAILED).c_str());
+				LogString(std::format("vkEnumerateDeviceExtensionProperties returned {}, returning with status 0x{:X}", status, MGE_VULKAN_GET_PHYSICAL_DEVICE_EXTENSION_COUNT_FAILED));
 				return MGE_VULKAN_GET_PHYSICAL_DEVICE_EXTENSION_COUNT_FAILED;
 			}
 
@@ -728,7 +599,7 @@ MGE_STATUS VulkanBackend::SelectPhysicalDevice(GraphicsDevice* device, std::vect
 			status = vkEnumerateDeviceExtensionProperties(device, nullptr, &extensionCount, extensions.data());
 			if (VK_ERROR(status))
 			{
-				OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: vkEnumerateDeviceExtensionProperties returned {}, returning with status 0x{:X}\r\n", status, MGE_VULKAN_GET_PHYSICAL_DEVICE_EXTENSIONS_FAILED).c_str());
+				LogString(std::format("vkEnumerateDeviceExtensionProperties returned {}, returning with status 0x{:X}", status, MGE_VULKAN_GET_PHYSICAL_DEVICE_EXTENSIONS_FAILED));
 				return MGE_VULKAN_GET_PHYSICAL_DEVICE_EXTENSIONS_FAILED;
 			}
 
@@ -802,7 +673,7 @@ MGE_STATUS VulkanBackend::SelectPhysicalDevice(GraphicsDevice* device, std::vect
 
 		if (MGE_ERROR(mgeStatus))
 		{
-			OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: Failed to check the physical device extension support for physical device index {}\r\n", i).c_str());
+			LogString(std::format("Failed to check the physical device extension support for physical device index {}", i));
 			return mgeStatus;
 		}
 
@@ -836,7 +707,7 @@ MGE_STATUS VulkanBackend::SelectPhysicalDevice(GraphicsDevice* device, std::vect
 		status = vkGetPhysicalDeviceSurfaceFormatsKHR(pDevice, vkSurface, &surfaceFormatCount, nullptr);
 		if (VK_ERROR(status))
 		{
-			OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: vkGetPhysicalDeviceSurfaceFormatsKHR returned {}, returning with status 0x{:X}\r\n", status, MGE_VULKAN_GET_PHYSICAL_DEVICE_SURFACE_FORMAT_COUNT_FAILED).c_str());
+			LogString(std::format("vkGetPhysicalDeviceSurfaceFormatsKHR returned {}, returning with status 0x{:X}", status, MGE_VULKAN_GET_PHYSICAL_DEVICE_SURFACE_FORMAT_COUNT_FAILED));
 			return MGE_VULKAN_GET_PHYSICAL_DEVICE_SURFACE_FORMAT_COUNT_FAILED;
 		}
 
@@ -846,7 +717,7 @@ MGE_STATUS VulkanBackend::SelectPhysicalDevice(GraphicsDevice* device, std::vect
 		status = vkGetPhysicalDeviceSurfaceFormatsKHR(pDevice, vkSurface, &surfaceFormatCount, surfaceFormats.data());
 		if (VK_ERROR(status))
 		{
-			OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: vkGetPhysicalDeviceSurfaceFormatsKHR returned {}, returning with status 0x{:X}\r\n", status, MGE_VULKAN_GET_PHYSICAL_DEVICE_SURFACE_FORMATS_FAILED).c_str());
+			LogString(std::format("vkGetPhysicalDeviceSurfaceFormatsKHR returned {}, returning with status 0x{:X}", status, MGE_VULKAN_GET_PHYSICAL_DEVICE_SURFACE_FORMATS_FAILED));
 			return MGE_VULKAN_GET_PHYSICAL_DEVICE_SURFACE_FORMATS_FAILED;
 		}
 
@@ -858,13 +729,13 @@ MGE_STATUS VulkanBackend::SelectPhysicalDevice(GraphicsDevice* device, std::vect
 
 		if (surfaceFormatCount == 1 && surfaceFormats[0].format == VK_FORMAT_UNDEFINED)
 		{
-			surfaceFormat.format = ConvertMGEFormatToVkFormat(device->surfaceProps.surfaceFormat);
+			surfaceFormat.format = ConvertMGEFormatToVkFormat(device->renderProps.surfaceFormat);
 			surfaceFormat.colorSpace = surfaceFormats[0].colorSpace;
 		}
 		else
 		{
 			auto it = std::find_if(surfaceFormats.begin(), surfaceFormats.end(), [device](const VkSurfaceFormatKHR& format) {
-				return format.format == ConvertMGEFormatToVkFormat(device->surfaceProps.surfaceFormat) && format.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+				return format.format == ConvertMGEFormatToVkFormat(device->renderProps.surfaceFormat) && format.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
 				});
 
 			if (it == surfaceFormats.end()) continue; // The requested surface format isn't supported, physical device isn't suitable
@@ -876,17 +747,17 @@ MGE_STATUS VulkanBackend::SelectPhysicalDevice(GraphicsDevice* device, std::vect
 		// This is to ensure the physical device supports 
 
 		VkFormatProperties swapchainFormatProps = {};
-		vkGetPhysicalDeviceFormatProperties(pDevice, ConvertMGEFormatToVkFormat(device->surfaceProps.surfaceFormat), &swapchainFormatProps);
+		vkGetPhysicalDeviceFormatProperties(pDevice, ConvertMGEFormatToVkFormat(device->renderProps.surfaceFormat), &swapchainFormatProps);
 
 		VkFormatFeatureFlags requiredSwapchainFormatFeatures = VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT;
 		if ((swapchainFormatProps.optimalTilingFeatures & requiredSwapchainFormatFeatures) != requiredSwapchainFormatFeatures) continue; // Physical device doesn't support the needed swapchain format features
 
 		// Get the physical device format properties for the depth buffer format, if using a depth buffer
 
-		if (device->surfaceProps.useDepthBuffer)
+		if (device->renderProps.useDepthBuffer)
 		{
 			VkFormatProperties depthFormatProps = {};
-			vkGetPhysicalDeviceFormatProperties(pDevice, ConvertMGEFormatToVkFormat(device->surfaceProps.depthBufferFormat), &depthFormatProps);
+			vkGetPhysicalDeviceFormatProperties(pDevice, ConvertMGEFormatToVkFormat(device->renderProps.depthBufferFormat), &depthFormatProps);
 
 			VkFormatFeatureFlags requiredDepthFormatFeatures = VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT;
 			if ((depthFormatProps.optimalTilingFeatures & requiredDepthFormatFeatures) != requiredDepthFormatFeatures) continue; // Physical device doesn't support the needed depth buffer format features
@@ -899,7 +770,7 @@ MGE_STATUS VulkanBackend::SelectPhysicalDevice(GraphicsDevice* device, std::vect
 		status = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(pDevice, vkSurface, &surfaceCaps);
 		if (VK_ERROR(status))
 		{
-			OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: vkGetPhysicalDeviceSurfaceCapabilitiesKHR returned {}, returning with status 0x{:X}\r\n", status, MGE_VULKAN_GET_PHYSICAL_DEVICE_SURFACE_CAPABILITIES_FAILED).c_str());
+			LogString(std::format("vkGetPhysicalDeviceSurfaceCapabilitiesKHR returned {}, returning with status 0x{:X}", status, MGE_VULKAN_GET_PHYSICAL_DEVICE_SURFACE_CAPABILITIES_FAILED));
 			return MGE_VULKAN_GET_PHYSICAL_DEVICE_SURFACE_CAPABILITIES_FAILED;
 		}
 
@@ -908,8 +779,8 @@ MGE_STATUS VulkanBackend::SelectPhysicalDevice(GraphicsDevice* device, std::vect
 		if ((surfaceCaps.supportedUsageFlags & requiredUsage) != requiredUsage) continue; // Physical device doesn't support the required usage flags
 
 		// Make sure the requested backbuffer count is supported by the physical device. maxImageCount being 0 means there is no limit
-		if (surfaceCaps.minImageCount > device->surfaceProps.swapchainBufferCount) continue; // The minimum swapchain image count is above the requested
-		if (surfaceCaps.maxImageCount != 0 && surfaceCaps.maxImageCount < device->surfaceProps.swapchainBufferCount) continue; // The maximum swapchain image count is below the requested
+		if (surfaceCaps.minImageCount > device->renderProps.swapchainBufferCount) continue; // The minimum swapchain image count is above the requested
+		if (surfaceCaps.maxImageCount != 0 && surfaceCaps.maxImageCount < device->renderProps.swapchainBufferCount) continue; // The maximum swapchain image count is below the requested
 
 		// Check if the selected present mode is supported by the physical device
 		// Vulkan is the only API that supports MAILBOX and VSYNC_RELAXED present modes
@@ -920,7 +791,7 @@ MGE_STATUS VulkanBackend::SelectPhysicalDevice(GraphicsDevice* device, std::vect
 		status = vkGetPhysicalDeviceSurfacePresentModesKHR(pDevice, vkSurface, &presentModeCount, nullptr);
 		if (VK_ERROR(status))
 		{
-			OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: vkGetPhysicalDeviceSurfacePresentModesKHR returned {}, returning with status 0x{:X}\r\n", status, MGE_VULKAN_GET_PHYSICAL_DEVICE_PRESENT_MODE_COUNT_FAILED).c_str());
+			LogString(std::format("vkGetPhysicalDeviceSurfacePresentModesKHR returned {}, returning with status 0x{:X}", status, MGE_VULKAN_GET_PHYSICAL_DEVICE_PRESENT_MODE_COUNT_FAILED));
 			return MGE_VULKAN_GET_PHYSICAL_DEVICE_PRESENT_MODE_COUNT_FAILED;
 		}
 
@@ -930,7 +801,7 @@ MGE_STATUS VulkanBackend::SelectPhysicalDevice(GraphicsDevice* device, std::vect
 		status = vkGetPhysicalDeviceSurfacePresentModesKHR(pDevice, vkSurface, &presentModeCount, presentModes.data());
 		if (VK_ERROR(status))
 		{
-			OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: vkGetPhysicalDeviceSurfacePresentModesKHR returned {}, returning with status 0x{:X}\r\n", status, MGE_VULKAN_GET_PHYSICAL_DEVICE_PRESENT_MODES_FAILED).c_str());
+			LogString(std::format("vkGetPhysicalDeviceSurfacePresentModesKHR returned {}, returning with status 0x{:X}", status, MGE_VULKAN_GET_PHYSICAL_DEVICE_PRESENT_MODES_FAILED));
 			return MGE_VULKAN_GET_PHYSICAL_DEVICE_PRESENT_MODES_FAILED;
 		}
 
@@ -955,11 +826,11 @@ MGE_STATUS VulkanBackend::SelectPhysicalDevice(GraphicsDevice* device, std::vect
 
 		// if using a depth buffer, ensure that the physical device image configuration is supported
 
-		if (device->surfaceProps.useDepthBuffer)
+		if (device->renderProps.useDepthBuffer)
 		{
 			VkImageFormatProperties imageProps = {};
 
-			status = vkGetPhysicalDeviceImageFormatProperties(pDevice, ConvertMGEFormatToVkFormat(device->surfaceProps.depthBufferFormat), VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, 0, &imageProps);
+			status = vkGetPhysicalDeviceImageFormatProperties(pDevice, ConvertMGEFormatToVkFormat(device->renderProps.depthBufferFormat), VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, 0, &imageProps);
 			if (VK_ERROR(status)) continue; // Image config isn't supported
 		}
 
@@ -1081,11 +952,166 @@ MGE_STATUS VulkanBackend::SelectPhysicalDevice(GraphicsDevice* device, std::vect
 	return MGE_SUCCESS;
 }
 
+MGE_STATUS VulkanBackend::CreateBackBufferResources(GraphicsDevice* device)
+{
+	// Have a temporary vector of swapchain images, later we'll move it to the backBuffers vector
+	std::vector<VkImage> swapchainImages(device->renderProps.swapchainBufferCount);
+
+	VkResult status = vkGetSwapchainImagesKHR(vkDevice, vkSwapchain, &device->renderProps.swapchainBufferCount, swapchainImages.data());
+	if (VK_ERROR(status))
+	{
+		LogString(std::format("vkGetSwapchainImagesKHR returned {}, returning with status 0x{:X}", status, MGE_VULKAN_GET_SWAPCHAIN_IMAGES_FAILED));
+		return MGE_VULKAN_GET_SWAPCHAIN_IMAGES_FAILED;
+	}
+
+	for (size_t i = 0; i < device->renderProps.swapchainBufferCount; i++)
+	{
+		VulkanBackBufferResource* backBuffer = &backBuffers[i];
+
+		backBuffer->backBufferImage = swapchainImages[i];
+
+		// Create the swapchain image view
+		VkImageViewCreateInfo iViewDesc = {};
+		iViewDesc.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+		iViewDesc.image = backBuffer->backBufferImage;
+		iViewDesc.viewType = VK_IMAGE_VIEW_TYPE_2D;
+		iViewDesc.format = selectedGPU.surfaceFormat.format;
+		iViewDesc.components.r = VK_COMPONENT_SWIZZLE_IDENTITY;
+		iViewDesc.components.g = VK_COMPONENT_SWIZZLE_IDENTITY;
+		iViewDesc.components.b = VK_COMPONENT_SWIZZLE_IDENTITY;
+		iViewDesc.components.a = VK_COMPONENT_SWIZZLE_IDENTITY;
+
+		iViewDesc.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+		iViewDesc.subresourceRange.baseMipLevel = 0;
+		iViewDesc.subresourceRange.levelCount = 1;
+		iViewDesc.subresourceRange.baseArrayLayer = 0;
+		iViewDesc.subresourceRange.layerCount = 1;
+
+		status = vkCreateImageView(vkDevice, &iViewDesc, nullptr, &backBuffer->backBufferView);
+		if (VK_ERROR(status))
+		{
+			LogString(std::format("vkCreateImageView for index {} returned {}, returning with status 0x{:X}", i, status, MGE_VULKAN_CREATE_IMAGE_VIEW_FAILED));
+			return MGE_VULKAN_CREATE_IMAGE_VIEW_FAILED;
+		}
+
+		// Store the initial back buffer layout so the first BeginFrame call would transition it from UNDEFINED to the expected layout
+		backBuffer->backBufferLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+
+		// Create the render finished semaphore
+		VkSemaphoreCreateInfo semaphoreDesc = {};
+		semaphoreDesc.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+
+		status = vkCreateSemaphore(vkDevice, &semaphoreDesc, nullptr, &backBuffer->renderFinishedSemaphore);
+		if (VK_ERROR(status))
+		{
+			LogString(std::format("vkCreateSemaphore for index {} returned {}, returning with status 0x{:X}", i, status, MGE_VULKAN_CREATE_SEMAPHORE_FAILED));
+			return MGE_VULKAN_CREATE_SEMAPHORE_FAILED;
+		}
+	}
+
+	return MGE_SUCCESS;
+}
+
+MGE_STATUS VulkanBackend::CreateDepthBuffers(GraphicsDevice* device)
+{
+	VkFormat depthBufferFormat = ConvertMGEFormatToVkFormat(device->renderProps.depthBufferFormat);
+	// Create a depth image and view for each back buffer resource
+	for (size_t i = 0; i < device->renderProps.swapchainBufferCount; i++)
+	{
+		VulkanBackBufferResource* backBuffer = &backBuffers[i];
+
+		// Create the image using VMA
+		VmaAllocationCreateInfo allocDesc = {};
+		allocDesc.usage = VMA_MEMORY_USAGE_AUTO;
+		allocDesc.priority = 1.0f;
+
+		VkImageCreateInfo dsImageDesc = {};
+		dsImageDesc.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+		dsImageDesc.imageType = VK_IMAGE_TYPE_2D;
+		dsImageDesc.format = depthBufferFormat;
+		dsImageDesc.extent = { surfaceExtent.width, surfaceExtent.height, 1 };
+		dsImageDesc.mipLevels = 1;
+		dsImageDesc.arrayLayers = 1;
+		dsImageDesc.samples = VK_SAMPLE_COUNT_1_BIT;
+		dsImageDesc.tiling = VK_IMAGE_TILING_OPTIMAL;
+		dsImageDesc.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+		dsImageDesc.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+		dsImageDesc.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+
+		VkResult status = vmaCreateImage(vmaAllocator, &dsImageDesc, &allocDesc, &backBuffer->depthImage, &backBuffer->depthImageAlloc, nullptr);
+		if (VK_ERROR(status))
+		{
+			LogString(std::format("vmaCreateImage for index {} returned {}, returning with status 0x{:X}", i, status, MGE_VMA_CREATE_IMAGE_FAILED));
+			return MGE_VMA_CREATE_IMAGE_FAILED;
+		}
+
+		// Create the image view
+		VkImageViewCreateInfo iViewDesc = {};
+		iViewDesc.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+		iViewDesc.image = backBuffer->depthImage;
+		iViewDesc.viewType = VK_IMAGE_VIEW_TYPE_2D;
+		iViewDesc.format = depthBufferFormat;
+		iViewDesc.components.r = VK_COMPONENT_SWIZZLE_IDENTITY;
+		iViewDesc.components.g = VK_COMPONENT_SWIZZLE_IDENTITY;
+		iViewDesc.components.b = VK_COMPONENT_SWIZZLE_IDENTITY;
+		iViewDesc.components.a = VK_COMPONENT_SWIZZLE_IDENTITY;
+
+		iViewDesc.subresourceRange.aspectMask = GetDepthStencilAspectFlags(depthBufferFormat);
+		iViewDesc.subresourceRange.baseMipLevel = 0;
+		iViewDesc.subresourceRange.levelCount = 1;
+		iViewDesc.subresourceRange.baseArrayLayer = 0;
+		iViewDesc.subresourceRange.layerCount = 1;
+
+		status = vkCreateImageView(vkDevice, &iViewDesc, nullptr, &backBuffer->depthImageView);
+		if (VK_ERROR(status))
+		{
+			LogString(std::format("vkCreateImageView for index {} returned {}, returning with status 0x{:X}", i, status, MGE_VULKAN_CREATE_IMAGE_VIEW_FAILED));
+			return MGE_VULKAN_CREATE_IMAGE_VIEW_FAILED;
+		}
+
+		// Transition the depth buffer from LAYOUT_UNDEFINED to LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL and also some stage and access masks
+		VkImageMemoryBarrier2 barrier = {};
+		barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+		barrier.srcStageMask = VK_PIPELINE_STAGE_2_NONE;
+		barrier.srcAccessMask = 0;
+		barrier.dstStageMask = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
+		barrier.dstAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+		barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+		barrier.newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+		barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+		barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+		barrier.image = backBuffer->depthImage;
+
+		barrier.subresourceRange.aspectMask = GetDepthStencilAspectFlags(depthBufferFormat);
+		barrier.subresourceRange.baseMipLevel = 0;
+		barrier.subresourceRange.levelCount = 1;
+		barrier.subresourceRange.baseArrayLayer = 0;
+		barrier.subresourceRange.layerCount = 1;
+
+		VkDependencyInfo dependencyDesc = {};
+		dependencyDesc.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+		dependencyDesc.imageMemoryBarrierCount = 1;
+		dependencyDesc.pImageMemoryBarriers = &barrier;
+
+		if (device->APIMinorVersion > 2) vkCmdPipelineBarrier2(frames[currentFrameIndex].vkCommandBuffer, &dependencyDesc);
+		else pfnCmdPipelineBarrier2KHR(frames[currentFrameIndex].vkCommandBuffer, &dependencyDesc);
+	}
+
+	return MGE_SUCCESS;
+}
+
 MGE_STATUS VulkanBackend::ReleaseBackend(GraphicsDevice* device)
 {
 	// Ensure that the GPU has finished all of it's work
 	MGE_STATUS status = WaitForDeviceIdle(device);
 	if (MGE_ERROR(status)) return status;
+
+	// Destroy the debug utils
+	if (vkDebugUtils)
+	{
+		pfnDestroyDebugUtilsMessengerEXT(vkInstance, vkDebugUtils, nullptr);
+		vkDebugUtils = VK_NULL_HANDLE;
+	}
 
 	// Destroy the descriptor pool
 	if (vkDescPool)
@@ -1097,7 +1123,7 @@ MGE_STATUS VulkanBackend::ReleaseBackend(GraphicsDevice* device)
 	// Destroy the back buffer depth images, swapchain and depth image views
 	if (!backBuffers.empty())
 	{
-		for (size_t i = 0; i < device->surfaceProps.swapchainBufferCount; i++)
+		for (size_t i = 0; i < device->renderProps.swapchainBufferCount; i++)
 		{
 			VulkanBackBufferResource* backBuffer = &backBuffers[i];
 
@@ -1123,6 +1149,13 @@ MGE_STATUS VulkanBackend::ReleaseBackend(GraphicsDevice* device)
 				backBuffer->backBufferView = VK_NULL_HANDLE;
 			}
 
+			// Render finished semaphore
+			if (backBuffer->renderFinishedSemaphore)
+			{
+				vkDestroySemaphore(vkDevice, backBuffer->renderFinishedSemaphore, nullptr);
+				backBuffer->renderFinishedSemaphore = VK_NULL_HANDLE;
+			}
+
 			backBuffer->backBufferImage = VK_NULL_HANDLE; // Backbuffers destroyed together with the swapchain, not separately
 		}
 
@@ -1137,7 +1170,7 @@ MGE_STATUS VulkanBackend::ReleaseBackend(GraphicsDevice* device)
 	}
 
 	// Destroy the frame resources
-	for (size_t i = 0; i < FRAMES_IN_FLIGHT; i++)
+	for (size_t i = 0; i < device->renderProps.framesInFlight; i++)
 	{
 		VulkanFrameResource* frame = &frames[i];
 
@@ -1153,13 +1186,6 @@ MGE_STATUS VulkanBackend::ReleaseBackend(GraphicsDevice* device)
 		{
 			vkDestroySemaphore(vkDevice, frame->imageAvailableSemaphore, nullptr);
 			frame->imageAvailableSemaphore = VK_NULL_HANDLE;
-		}
-
-		// Render finished semaphore
-		if (frame->renderFinishedSemaphore)
-		{
-			vkDestroySemaphore(vkDevice, frame->renderFinishedSemaphore, nullptr);
-			frame->renderFinishedSemaphore = VK_NULL_HANDLE;
 		}
 
 		*frame = {}; // Clear out the resource
@@ -1222,23 +1248,15 @@ MGE_STATUS VulkanBackend::BeginCommandBuffer(GraphicsDevice* device)
 
 	if (VK_ERROR(status))
 	{
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: vkWaitForFences returned {}, returning with status 0x{:X}\r\n", status, MGE_VULKAN_WAIT_FOR_FENCES_FAILED).c_str());
+		LogString(std::format("vkWaitForFences returned {}, returning with status 0x{:X}", status, MGE_VULKAN_WAIT_FOR_FENCES_FAILED));
 		return MGE_VULKAN_WAIT_FOR_FENCES_FAILED;
-	}
-
-	// Reset the fence
-	status = vkResetFences(vkDevice, 1, &frame->inFlightFence);
-	if (VK_ERROR(status))
-	{
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: vkResetFences returned {}, returning with status 0x{:X}\r\n", status, MGE_VULKAN_RESET_FENCES_FAILED).c_str());
-		return MGE_VULKAN_RESET_FENCES_FAILED;
 	}
 
 	// Reset the same command buffer
 	status = vkResetCommandBuffer(frame->vkCommandBuffer, 0);
 	if (VK_ERROR(status))
 	{
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: vkResetCommandBuffer returned {}, returning with status 0x{:X}\r\n", status, MGE_VULKAN_RESET_COMMAND_BUFFER_FAILED).c_str());
+		LogString(std::format("vkResetCommandBuffer returned {}, returning with status 0x{:X}", status, MGE_VULKAN_RESET_COMMAND_BUFFER_FAILED));
 		return MGE_VULKAN_RESET_COMMAND_BUFFER_FAILED;
 	}
 
@@ -1246,12 +1264,11 @@ MGE_STATUS VulkanBackend::BeginCommandBuffer(GraphicsDevice* device)
 	status = vkAcquireNextImageKHR(vkDevice, vkSwapchain, UINT64_MAX, frame->imageAvailableSemaphore, VK_NULL_HANDLE, &currentBackBufferIndex);
 	if (status == VK_SUBOPTIMAL_KHR)
 	{
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [WARNING]: vkAcquireNextImageKHR returned VK_SUBOPTIMAL_KHR\r\n").c_str());
-		return MGE_SUCCESS;
+		if (!IsIconic(device->hWnd)) LogString("vkAcquireNextImageKHR returned VK_SUBOPTIMAL_KHR", LOG_LEVEL_WARNING);
 	}
 	else if (VK_ERROR(status))
 	{
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: vkAcquireNextImageKHR returned {}, returning with status 0x{:X}\r\n", status, MGE_VULKAN_GET_NEXT_SWAPCHAIN_IMAGE_INDEX_FAILED).c_str());
+		LogString(std::format("vkAcquireNextImageKHR returned {}, returning with status 0x{:X}", status, MGE_VULKAN_GET_NEXT_SWAPCHAIN_IMAGE_INDEX_FAILED));
 		return MGE_VULKAN_GET_NEXT_SWAPCHAIN_IMAGE_INDEX_FAILED;
 	}
 
@@ -1262,7 +1279,7 @@ MGE_STATUS VulkanBackend::BeginCommandBuffer(GraphicsDevice* device)
 	status = vkBeginCommandBuffer(frame->vkCommandBuffer, &beginDesc);
 	if (VK_ERROR(status))
 	{
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: vkBeginCommandBuffer returned {}, returning with status 0x{:X}\r\n", status, MGE_VULKAN_BEGIN_COMMAND_BUFFER_FAILED).c_str());
+		LogString(std::format("vkBeginCommandBuffer returned {}, returning with status 0x{:X}", status, MGE_VULKAN_BEGIN_COMMAND_BUFFER_FAILED));
 		return MGE_VULKAN_BEGIN_COMMAND_BUFFER_FAILED;
 	}
 
@@ -1320,14 +1337,14 @@ MGE_STATUS VulkanBackend::BeginFrame(GraphicsDevice* device)
 	colorDesc.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
 
 	VkRenderingAttachmentInfo depthDesc = {};
-	if (device->surfaceProps.useDepthBuffer)
+	if (device->renderProps.useDepthBuffer)
 	{
 		depthDesc.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
 		depthDesc.imageView = backBuffer->depthImageView;
 		depthDesc.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
 		depthDesc.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
 		depthDesc.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-		depthDesc.clearValue.depthStencil.depth = device->surfaceProps.depthBufferClearValue;
+		depthDesc.clearValue.depthStencil.depth = device->renderProps.depthBufferClearValue;
 		depthDesc.clearValue.depthStencil.stencil = 0;
 
 		renderDesc.pDepthAttachment = &depthDesc;
@@ -1414,7 +1431,7 @@ MGE_STATUS VulkanBackend::Present(GraphicsDevice* device)
 	VkPresentInfoKHR presentDesc = {};
 	presentDesc.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
 	presentDesc.waitSemaphoreCount = 1;
-	presentDesc.pWaitSemaphores = &frame->renderFinishedSemaphore;
+	presentDesc.pWaitSemaphores = &backBuffer->renderFinishedSemaphore;
 	presentDesc.swapchainCount = 1;
 	presentDesc.pSwapchains = &vkSwapchain;
 	presentDesc.pImageIndices = &currentBackBufferIndex;
@@ -1424,13 +1441,14 @@ MGE_STATUS VulkanBackend::Present(GraphicsDevice* device)
 	if (status == VK_ERROR_OUT_OF_DATE_KHR) return MGE_VULKAN_SWAPCHAIN_OUT_OF_DATE;
 	if (status == VK_SUBOPTIMAL_KHR)
 	{
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [WARNING]: vkQueuePresentKHR returned VK_SUBOPTIMAL_KHR\r\n").c_str());
+		// Make sure the window isn't minimized, as when it's minimized, Vulkan will contiguously return suboptimal_khr
+		if (!IsIconic(device->hWnd)) LogString("vkQueuePresentKHR returned VK_SUBOPTIMAL_KHR", LOG_LEVEL_WARNING);
 		return MGE_SUCCESS;
 	}
 
 	if (VK_ERROR(status))
 	{
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: vkQueuePresentKHR returned {}, returning with status 0x{:X}\r\n", status, MGE_VULKAN_PRESENT_FAILED).c_str());
+		LogString(std::format("vkQueuePresentKHR returned {}, returning with status 0x{:X}", status, MGE_VULKAN_PRESENT_FAILED));
 		return MGE_VULKAN_PRESENT_FAILED;
 	}
 
@@ -1446,7 +1464,7 @@ MGE_STATUS VulkanBackend::ExecuteInitCommands(GraphicsDevice* device)
 	VkResult status = vkEndCommandBuffer(frame->vkCommandBuffer);
 	if (VK_ERROR(status))
 	{
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: vkEndCommandBuffer returned {}, returning with status 0x{:X}\r\n", status, MGE_VULKAN_END_COMMAND_BUFFER_FAILED).c_str());
+		LogString(std::format("vkEndCommandBuffer returned {}, returning with status 0x{:X}", status, MGE_VULKAN_END_COMMAND_BUFFER_FAILED));
 		return MGE_VULKAN_END_COMMAND_BUFFER_FAILED;
 	}
 
@@ -1460,14 +1478,14 @@ MGE_STATUS VulkanBackend::ExecuteInitCommands(GraphicsDevice* device)
 	status = vkResetFences(vkDevice, 1, &frame->inFlightFence);
 	if (VK_ERROR(status))
 	{
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: vkResetFences returned {}, returning with status 0x{:X}\r\n", status, MGE_VULKAN_RESET_FENCES_FAILED).c_str());
+		LogString(std::format("vkResetFences returned {}, returning with status 0x{:X}", status, MGE_VULKAN_RESET_FENCES_FAILED));
 		return MGE_VULKAN_RESET_FENCES_FAILED;
 	}
 
 	status = vkQueueSubmit(vkGraphicsQueue, 1, &submitDesc, frame->inFlightFence);
 	if (VK_ERROR(status))
 	{
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: vkQueueSubmit returned {}, returning with status 0x{:X}\r\n", status, MGE_VULKAN_SUBMIT_QUEUE_FAILED).c_str());
+		LogString(std::format("vkQueueSubmit returned {}, returning with status 0x{:X}", status, MGE_VULKAN_SUBMIT_QUEUE_FAILED));
 		return MGE_VULKAN_SUBMIT_QUEUE_FAILED;
 	}
 
@@ -1477,11 +1495,162 @@ MGE_STATUS VulkanBackend::ExecuteInitCommands(GraphicsDevice* device)
 	status = vkWaitForFences(vkDevice, 1, &frame->inFlightFence, VK_TRUE, UINT64_MAX);
 	if (VK_ERROR(status))
 	{
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: vkWaitForFences returned {}, returning with status 0x{:X}\r\n", status, MGE_VULKAN_WAIT_FOR_FENCES_FAILED).c_str());
+		LogString(std::format("vkWaitForFences returned {}, returning with status 0x{:X}", status, MGE_VULKAN_WAIT_FOR_FENCES_FAILED));
 		return MGE_VULKAN_WAIT_FOR_FENCES_FAILED;
 	}
 
 	return MGE_SUCCESS;
+}
+
+MGE_STATUS VulkanBackend::ResizeSwapchain(GraphicsDevice* device, glm::u32vec2 newSize)
+{
+	// Wait for the GPU to finish all of the work
+
+	MGE_STATUS mgeStatus = WaitForDeviceIdle(device);
+	if (MGE_ERROR(mgeStatus)) return mgeStatus;
+
+	// Destroy the old swapchain and components, reset their state
+
+	for (size_t i = 0; i < device->renderProps.swapchainBufferCount; i++)
+	{
+		VulkanBackBufferResource* backBuffer = &backBuffers[i];
+
+		if (backBuffer->depthImageView)
+		{
+			vkDestroyImageView(vkDevice, backBuffer->depthImageView, nullptr);
+			backBuffer->depthImageView = VK_NULL_HANDLE;
+		}
+
+		if (backBuffer->depthImage)
+		{
+			vmaDestroyImage(vmaAllocator, backBuffer->depthImage, backBuffer->depthImageAlloc);
+			backBuffer->depthImage = VK_NULL_HANDLE;
+			backBuffer->depthImageAlloc = VK_NULL_HANDLE;
+		}
+
+		if (backBuffer->backBufferView)
+		{
+			vkDestroyImageView(vkDevice, backBuffer->backBufferView, nullptr);
+			backBuffer->backBufferView = VK_NULL_HANDLE;
+		}
+
+		if (backBuffer->renderFinishedSemaphore)
+		{
+			vkDestroySemaphore(vkDevice, backBuffer->renderFinishedSemaphore, nullptr);
+			backBuffer->renderFinishedSemaphore = VK_NULL_HANDLE;
+		}
+
+		backBuffer->backBufferImage = VK_NULL_HANDLE;
+		backBuffer->backBufferLayout = {};
+	}
+
+	// Store the old swapchain in a separate ptr for later
+	VkSwapchainKHR oldSwapchain = vkSwapchain;
+	vkSwapchain = VK_NULL_HANDLE;
+
+	// Get the new swapchain extent
+
+	VkSurfaceCapabilitiesKHR surfaceCaps = {};
+
+	VkResult status = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(selectedGPU.device, vkSurface, &surfaceCaps);
+	if (VK_ERROR(status))
+	{
+		LogString(std::format("vkGetPhysicalDeviceSurfaceCapabilitiesKHR returned {}, returning with status 0x{:X}", status, MGE_VULKAN_GET_PHYSICAL_DEVICE_SURFACE_CAPABILITIES_FAILED));
+		return MGE_VULKAN_GET_PHYSICAL_DEVICE_SURFACE_CAPABILITIES_FAILED;
+	}
+
+	if (surfaceCaps.currentExtent.width != UINT32_MAX) surfaceExtent = surfaceCaps.currentExtent;
+	else
+	{
+		surfaceExtent.width = std::clamp(newSize.x, surfaceCaps.minImageExtent.width, surfaceCaps.maxImageExtent.width);
+		surfaceExtent.height = std::clamp(newSize.y, surfaceCaps.minImageExtent.height, surfaceCaps.maxImageExtent.height);
+	}
+
+	currentBackBufferIndex = 0;
+
+	// Update the surface size inside the device render properties
+	device->renderProps.surfaceResolution = { surfaceExtent.width, surfaceExtent.height };
+
+	selectedGPU.surfaceCaps = surfaceCaps;
+
+	// Recreate the swapchain with the new extent
+
+	VkSwapchainCreateInfoKHR swapchainDesc = {};
+	swapchainDesc.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
+	swapchainDesc.surface = vkSurface;
+	swapchainDesc.minImageCount = device->renderProps.swapchainBufferCount;
+	swapchainDesc.imageFormat = selectedGPU.surfaceFormat.format;
+	swapchainDesc.imageColorSpace = selectedGPU.surfaceFormat.colorSpace;
+	swapchainDesc.imageExtent = surfaceExtent;
+	swapchainDesc.imageArrayLayers = 1;
+	swapchainDesc.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+	swapchainDesc.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
+	swapchainDesc.preTransform = selectedGPU.surfaceCaps.currentTransform;
+	swapchainDesc.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+	swapchainDesc.presentMode = vkPresentMode;
+	swapchainDesc.clipped = VK_TRUE;
+	swapchainDesc.oldSwapchain = oldSwapchain;
+
+	status = vkCreateSwapchainKHR(vkDevice, &swapchainDesc, nullptr, &vkSwapchain);
+
+	if (VK_ERROR(status))
+	{
+		LogString(std::format("vkCreateSwapchainKHR returned {}, returning with status 0x{:X}", status, MGE_VULKAN_CREATE_SWAPCHAIN_FAILED));
+		return MGE_VULKAN_CREATE_SWAPCHAIN_FAILED;
+	}
+
+	// Ensure the created swapchain buffer count matches the requested
+
+	uint32_t imageCount = 0;
+	status = vkGetSwapchainImagesKHR(vkDevice, vkSwapchain, &imageCount, nullptr);
+	if (VK_ERROR(status))
+	{
+		LogString(std::format("vkGetSwapchainImagesKHR returned {}, returning with status 0x{:X}", status, MGE_VULKAN_GET_SWAPCHAIN_IMAGE_COUNT_FAILED));
+		return MGE_VULKAN_GET_SWAPCHAIN_IMAGE_COUNT_FAILED;
+	}
+
+	if (imageCount != device->renderProps.swapchainBufferCount) return MGE_VULKAN_NOT_ENOUGH_SWAPCHAIN_IMAGES_CREATED;
+
+	// Destroy the old swapchain
+	vkDestroySwapchainKHR(vkDevice, oldSwapchain, nullptr);
+	oldSwapchain = VK_NULL_HANDLE;
+
+	// Reset and Start the first command buffer to record some transition commands
+	
+	currentFrameIndex = 0;
+
+	status = vkResetCommandBuffer(frames[currentFrameIndex].vkCommandBuffer, 0);
+	if (VK_ERROR(status))
+	{
+		LogString(std::format("vkResetCommandBuffer returned {}, returning with status 0x{:X}", status, MGE_VULKAN_RESET_COMMAND_BUFFER_FAILED));
+		return MGE_VULKAN_RESET_COMMAND_BUFFER_FAILED;
+	}
+
+	VkCommandBufferBeginInfo cmdBeginDesc = {};
+	cmdBeginDesc.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+
+	status = vkBeginCommandBuffer(frames[currentFrameIndex].vkCommandBuffer, &cmdBeginDesc);
+	if (VK_ERROR(status))
+	{
+		LogString(std::format("vkBeginCommandBuffer returned {}, returning with status 0x{:X}", status, MGE_VULKAN_BEGIN_COMMAND_BUFFER_FAILED));
+		return MGE_VULKAN_BEGIN_COMMAND_BUFFER_FAILED;
+	}
+
+	// Recreate the backbuffer resources
+
+	mgeStatus = CreateBackBufferResources(device);
+	if (MGE_ERROR(mgeStatus)) return mgeStatus;
+
+	if (device->renderProps.useDepthBuffer)
+	{
+		mgeStatus = CreateDepthBuffers(device);
+		if (MGE_ERROR(mgeStatus)) return mgeStatus;
+	}
+
+	// Execute the transition commands using ExecuteInitCommands
+
+	mgeStatus = ExecuteInitCommands(device);
+	return mgeStatus;
 }
 
 MGE_STATUS VulkanBackend::WaitForDeviceIdle(GraphicsDevice*)
@@ -1491,7 +1660,7 @@ MGE_STATUS VulkanBackend::WaitForDeviceIdle(GraphicsDevice*)
 		VkResult status = vkDeviceWaitIdle(vkDevice);
 		if (VK_ERROR(status))
 		{
-			OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: vkDeviceWaitIdle returned {}, returning with status 0x{:X}\r\n", status, MGE_VULKAN_WAIT_FOR_DEVICE_IDLE_FAILED).c_str());
+			LogString(std::format("vkDeviceWaitIdle returned {}, returning with status 0x{:X}", status, MGE_VULKAN_WAIT_FOR_DEVICE_IDLE_FAILED));
 			return MGE_VULKAN_WAIT_FOR_DEVICE_IDLE_FAILED;
 		}
 	}
@@ -1509,7 +1678,7 @@ MGE_STATUS VulkanBackend::ExecuteCommandList(GraphicsDevice* device)
 	VkResult status = vkEndCommandBuffer(frame->vkCommandBuffer);
 	if (VK_ERROR(status))
 	{
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: vkEndCommandBuffer returned {}, returning with status 0x{:X}\r\n", status, MGE_VULKAN_END_COMMAND_BUFFER_FAILED).c_str());
+		LogString(std::format("vkEndCommandBuffer returned {}, returning with status 0x{:X}", status, MGE_VULKAN_END_COMMAND_BUFFER_FAILED));
 		return MGE_VULKAN_END_COMMAND_BUFFER_FAILED;
 	}
 
@@ -1526,17 +1695,25 @@ MGE_STATUS VulkanBackend::ExecuteCommandList(GraphicsDevice* device)
 	submitDesc.commandBufferCount = 1;
 	submitDesc.pCommandBuffers = &frame->vkCommandBuffer;
 	submitDesc.signalSemaphoreCount = 1;
-	submitDesc.pSignalSemaphores = &frame->renderFinishedSemaphore;
+	submitDesc.pSignalSemaphores = &backBuffer->renderFinishedSemaphore;
+
+	// Reset the fence
+	status = vkResetFences(vkDevice, 1, &frame->inFlightFence);
+	if (VK_ERROR(status))
+	{
+		LogString(std::format("vkResetFences returned {}, returning with status 0x{:X}", status, MGE_VULKAN_RESET_FENCES_FAILED));
+		return MGE_VULKAN_RESET_FENCES_FAILED;
+	}
 
 	// Submit the queue
 	status = vkQueueSubmit(vkGraphicsQueue, 1, &submitDesc, frame->inFlightFence);
 	if (VK_ERROR(status))
 	{
-		OutputDebugStringA(std::format("[MGE Graphics Engine] [ERROR]: vkQueueSubmit returned {}, returning with status 0x{:X}\r\n", status, MGE_VULKAN_SUBMIT_QUEUE_FAILED).c_str());
+		LogString(std::format("vkQueueSubmit returned {}, returning with status 0x{:X}", status, MGE_VULKAN_SUBMIT_QUEUE_FAILED));
 		return MGE_VULKAN_SUBMIT_QUEUE_FAILED;
 	}
 
-	currentFrameIndex = (currentFrameIndex + 1) % FRAMES_IN_FLIGHT;
+	currentFrameIndex = (currentFrameIndex + 1) % device->renderProps.framesInFlight;
 
 	// Do not wait for the command buffer to be executed, record a new one while the GPU is executing this one
 	return MGE_SUCCESS;
@@ -1580,7 +1757,7 @@ MGE_STATUS VulkanBackend::ClearDepthBuffer(GraphicsDevice* device)
 	// Create the clear attachment
 	VkClearAttachment attachment = {};
 	attachment.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
-	attachment.clearValue.depthStencil.depth = device->surfaceProps.depthBufferClearValue;
+	attachment.clearValue.depthStencil.depth = device->renderProps.depthBufferClearValue;
 	attachment.clearValue.depthStencil.stencil = 0;
 
 	// Create the clear rect
@@ -1631,7 +1808,15 @@ MGE_STATUS VulkanBackend::LoadInstanceFunctionPtrs(GraphicsDevice* device)
 	// Function ptrs needed for Vulkan 1.4 and lower
 	if (device->APIMinorVersion <= 4)
 	{
+		// Load the function ptr to vkCreateDebugUtilsMessengerEXT
+		pfnCreateDebugUtilsMessengerEXT = reinterpret_cast<PFN_vkCreateDebugUtilsMessengerEXT>(vkGetInstanceProcAddr(vkInstance, "vkCreateDebugUtilsMessengerEXT"));
 
+		if (!pfnCreateDebugUtilsMessengerEXT) return MGE_VULKAN_LOAD_INSTANCE_FUNCTION_FAILED;
+
+		// Load the function ptr to vkDestroyDebugUtilsMessengerEXT
+		pfnDestroyDebugUtilsMessengerEXT = reinterpret_cast<PFN_vkDestroyDebugUtilsMessengerEXT>(vkGetInstanceProcAddr(vkInstance, "vkDestroyDebugUtilsMessengerEXT"));
+
+		if (!pfnDestroyDebugUtilsMessengerEXT) return MGE_VULKAN_LOAD_INSTANCE_FUNCTION_FAILED;
 	}
 
 	return MGE_SUCCESS;
@@ -1688,6 +1873,43 @@ MGE_STATUS VulkanBackend::LoadDeviceFunctionPtrs(GraphicsDevice* device)
 #pragma endregion
 
 #pragma region Utility functions
+
+VKAPI_ATTR VkBool32 VKAPI_CALL VulkanBackend::VulkanDebugCallback(VkDebugUtilsMessageSeverityFlagBitsEXT severity, VkDebugUtilsMessageTypeFlagsEXT type, const VkDebugUtilsMessengerCallbackDataEXT* callbackData, void* userData)
+{
+	FILE* file = reinterpret_cast<FILE*>(const_cast<void*>(userData));
+
+	LogLevel logLevel = {};
+	switch (severity)
+	{
+	case VK_DEBUG_UTILS_MESSAGE_SEVERITY_VERBOSE_BIT_EXT:
+	case VK_DEBUG_UTILS_MESSAGE_SEVERITY_INFO_BIT_EXT: logLevel = LOG_LEVEL_INFO; break;
+	case VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT: logLevel = LOG_LEVEL_WARNING; break;
+	case VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT: logLevel = LOG_LEVEL_ERROR; break;
+	default: logLevel = LOG_LEVEL_ERROR;
+	};
+
+	// Check the debug output location based on the ptr inside FILE*
+	if (!file)
+	{
+		// Case 1: nullptr, means use default location
+		LogString(callbackData->pMessage, logLevel, LOG_OUTPUT_TYPE_DEFAULT);
+		return VK_TRUE;
+	}
+	else if (file == stdout || file == stderr)
+	{
+		// Case 2: stdout/stderr, means use stdio. LogString decides which to use based off the severity
+		LogString(callbackData->pMessage, logLevel, LOG_OUTPUT_TYPE_STDIO);
+		return VK_TRUE;
+	}
+	else
+	{
+		// Case 3: a logfile
+		LogString(callbackData->pMessage, logLevel, LOG_OUTPUT_TYPE_FILE, file);
+		return VK_TRUE;
+	}
+
+	return VK_TRUE;
+}
 
 VkFormat ConvertMGEFormatToVkFormat(MGE_FORMAT format)
 {

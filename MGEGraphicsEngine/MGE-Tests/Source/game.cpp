@@ -24,18 +24,18 @@ bool Game::Initialize()
 	initDesc.graphicsAPI = gCtx->TestingAPI;
 	initDesc.APIMajorVersion = gCtx->TestingAPIMajorVersion;
 	initDesc.APIMinorVersion = gCtx->TestingAPIMinorVersion;
-	initDesc.windowAPI = MGE::WINDOW_API_WIN32;
-	initDesc.win32Params.hInstance = gCtx->hInstance;
-	initDesc.win32Params.windowHandle = gCtx->hWnd;
+	initDesc.hInstance = gCtx->hInstance;
+	initDesc.hWnd = gCtx->hWnd;
 	initDesc.enableDebugLayers = true;
 	initDesc.debugOutput = stdout;
-	initDesc.surfaceProps.surfaceFormat = MGE::MGE_FORMAT_R8G8B8A8_UNORM;
-	initDesc.surfaceProps.surfaceResolution = { 1280, 768 };
-	initDesc.surfaceProps.swapchainBufferCount = 2;
-	initDesc.surfaceProps.useDepthBuffer = true;
-	initDesc.surfaceProps.depthBufferFormat = MGE::MGE_FORMAT_D32_FLOAT_S8_UINT;
-	initDesc.surfaceProps.depthBufferClearValue = 1.0f;
-	initDesc.surfaceProps.presentMode = MGE::PRESENT_MODE_FIFO;
+	initDesc.renderProps.surfaceFormat = MGE::MGE_FORMAT_R8G8B8A8_UNORM;
+	initDesc.renderProps.surfaceResolution = { 1280, 768 };
+	initDesc.renderProps.swapchainBufferCount = 2;
+	initDesc.renderProps.framesInFlight = 3;
+	initDesc.renderProps.useDepthBuffer = true;
+	initDesc.renderProps.depthBufferFormat = MGE::MGE_FORMAT_D32_FLOAT_S8_UINT;
+	initDesc.renderProps.depthBufferClearValue = 1.0f;
+	initDesc.renderProps.presentMode = MGE::PRESENT_MODE_IMMEDIATE;
 
 	gCtx->device = nullptr;
 
@@ -65,7 +65,7 @@ bool Game::Redraw()
 
 	// Render commands here...
 
-	if (!CheckError(gCtx->engine->ClearScreen(gCtx->device, { 0, 125, 255, 0 }), "gCtx->engine->ClearScreen(gCtx->device, { 0, 125, 255, 0 })")) return false;
+	if (!CheckError(gCtx->engine->ClearScreen(gCtx->device, { 0, 125, 255, 255 }), "gCtx->engine->ClearScreen(gCtx->device, { 0, 125, 255, 0 })")) return false;
 	if (!CheckError(gCtx->engine->ClearDepthBuffer(gCtx->device), "gCtx->engine->ClearDepthBuffer(gCtx->device)")) return false;
 
 	// Render commands end...

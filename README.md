@@ -5,6 +5,7 @@
 - **MGE** is a graphics engine that allows games to use **DirectX11**, **DirectX12**, **OpenGL** or **Vulkan** without the need to write complex code to work with those graphics APIs.
 - Additionally MGE allows the game to switch between graphics APIs with a very small amount of code to change, mainly the engine initialization and shader code
 - Currently this project is in early developement stages, and probably won't have advanced features, like ray tracing or upscaling or frame generation for a long time
+- This is an experimental project and currently it's not intended to be used in big game projects
 
 ## Supported APIs
 
@@ -39,3 +40,4 @@
 - This project is in early-developement, and probably won't have all of the expected features, or there might be bugs. Some stuff might not be finished in developement. To follow the changes, check the `CHANGELOG`
 - This project is licensed under the MIT License inside `LICENSE`
 - To build this project **C++23** support is required, and it can only be built with **Visual Studio 2026**. If you don't want to build this project yourself, check if there are any releases in the Releases section of github
+- This is an experimental project and currently it's not intended to be used in big game projects

@@ -25,3 +25,12 @@
 - **Win32** Window API
 
 - Added a testing application, **MGE-TESTS**, used for testing the MGE Graphics Engine
+
+## 2026-12-08 1.0.2 Quality improvements and refractoring
+
+- Renamed `SurfaceProperties` to `RenderingProperties` to better match the usage of the struct
+- Added a `framesInFlight` option in the `RenderingProperties` struct to allow to configure how many frames in flight to use
+- Added function `ResizeSwapchain` that resizes the swapchain and viewport to the new size
+- Added support for debug layers, allowing to redirect them to either **stdio**, **debugcon**(using `OutputDebugStringA`) or to a FILE* stream
+- Added a LogString function to use instead of `OutputDebugStringA`
+- Some bugfixes and refractoring

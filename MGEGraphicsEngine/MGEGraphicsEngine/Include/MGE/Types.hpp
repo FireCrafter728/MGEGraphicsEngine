@@ -13,13 +13,6 @@ namespace MGE
 		GRAPHICS_API_DIRECTX12
 	};
 
-	// Supported window APIs: Win32
-	// Window has to be created by the caller, not by the engine
-	enum WindowAPI
-	{
-		WINDOW_API_WIN32,
-	};
-
 	// Resource formats
 	enum MGE_FORMAT
 	{
@@ -96,19 +89,14 @@ namespace MGE
 		PRESENT_MODE_FIFO_RELAXED, // Vulkan-only, similar to FIFO, but allows tearing if a frame misses a refresh deadline
 	};
 
-	// Window API Descriptors
-	struct Win32Params
-	{
-		HINSTANCE hInstance;
-		HWND windowHandle;
-	};
-
-	// Surface properties
-	struct SurfaceProperties
+	// Rendering properties
+	struct RenderingProperties
 	{
 		MGE_FORMAT surfaceFormat;
 		glm::u32vec2 surfaceResolution;
-		uint32_t swapchainBufferCount;
+	
+		uint32_t swapchainBufferCount; // Total framebuffers created for the swapchain
+		uint32_t framesInFlight; // Amount of command buffers to create to be able to record new frames whilst the GPU is rendering the submitted ones, 1 specifies that the CPU should block until the GPU has finished, 2 is a good default choice, 3 is a good choice for GPU intensive games, above that it might not be very useful. NOTE: This setting only applies to DirectX12 and Vulkan
 		
 		bool useDepthBuffer;
 		MGE_FORMAT depthBufferFormat;
@@ -120,20 +108,25 @@ namespace MGE
 	// Global graphics context
 	struct GraphicsDevice
 	{
+		// Graphics API Properties
 		GraphicsAPI graphicsAPI;
 		uint32_t APIMajorVersion;
 		uint32_t APIMinorVersion;
 
-		WindowAPI windowAPI;
-		union
-		{
-			Win32Params win32Params;
-		};
+		// Window properties
+		HWND hWnd;
+		HINSTANCE hInstance;
 
+		// Debug properties
+		
 		bool debugLayers = false;
 		FILE* debugOutput = nullptr; // Can be stdout, stderr or a separate file
 
-		SurfaceProperties surfaceProps;
+		// Graphics Configs
+
+		RenderingProperties renderProps;
+
+		// Private stuff
 
 		void* backendPtr;
 	};
@@ -145,19 +138,13 @@ namespace MGE
 		uint32_t APIMajorVersion;
 		uint32_t APIMinorVersion;
 
-		WindowAPI windowAPI;
-
-		union
-		{
-			Win32Params win32Params;
-
-			// More Window API parameter structs go here
-		};
+		HWND hWnd;
+		HINSTANCE hInstance;
 
 		bool enableDebugLayers = false;
 		FILE* debugOutput = nullptr;
 
-		SurfaceProperties surfaceProps;
+		RenderingProperties renderProps;
 	};
 
 	// Return status
@@ -180,7 +167,6 @@ namespace MGE
 		MGE_UNKNOWN_GRAPHICS_API = 0x100,
 		MGE_UNKNOWN_GRAPHICS_API_MAJOR_VERSION = 0x101,
 		MGE_UNKNOWN_GRAPHICS_API_MINOR_VERSION = 0x102,
-		MGE_UNKNOWN_WINDOW_API = 0x103,
 
 		// Win32 statuses, range 0x0200-0x02FF
 		MGE_WIN32_WINDOW_REGISTRATION_FAILED = 0x200,
@@ -192,9 +178,12 @@ namespace MGE
 
 		// Feature/API support statuses, range 0x0300-0x03FF
 		MGE_UNSUPPORTED_FORMAT = 0x300,
-		MGE_UNSUPPORTED_WINDOW_API = 0x301,
-		MGE_UNSUPPORTED_PRESENT_MODE = 0x302,
-		MGE_UNSUPPORTED_GRAPHICS_API_VERSION = 0x303,
+		MGE_UNSUPPORTED_PRESENT_MODE = 0x301,
+		MGE_UNSUPPORTED_GRAPHICS_API_VERSION = 0x302,
+
+		// Verification statuses, range 0x0400-0x04FF
+		MGE_INVALID_SWAPCHAIN_FRAMEBUFFER_COUNT = 0x400,
+		MGE_INVALID_FRAMES_IN_FLIGHT_COUNT = 0x401,
 
 		//
 		// OpenGL specific statuses, range 0x1000-0x1FFF
@@ -233,6 +222,8 @@ namespace MGE
 		MGE_DX11_CREATE_DEPTH_STENCIL_VIEW_FAILED = 0x2009,
 		MGE_DX11_PRESENT_FAILED = 0x200A,
 		MGE_DX11_CREATE_QUERY_FAILED = 0x200B,
+		MGE_DX11_INVALID_MESSAGE_SEVERITY = 0x200C,
+		MGE_DX11_SWAPCHAIN_RESIZE_BUFFERS_FAILED = 0x200D,
 
 		//
 		// DirectX12 specific statuses, range 0x3000-0x3FFF
@@ -258,6 +249,9 @@ namespace MGE
 		MGE_DX12_SIGNAL_COMMAND_FENCE_FAILED = 0x3011,
 		MGE_DX12_SET_FENCE_EVENT_ON_COMPLETION_FAILED = 0x3012,
 		MGE_DX12_SWAP_CHAIN_PRESENT_FAILED = 0x3013,
+		MGE_DX12_QUERY_INTERFACE_FAILED = 0x3014,
+		MGE_DX12_REGISTER_MESSAGE_CALLBACK_FAILED = 0x3015,
+		MGE_DX12_SWAPCHAIN_RESIZE_BUFFERS_FAILED = 0x3016,
 
 		//
 		// Vulkan specific statuses, range 0x4000-0x4FFF
@@ -304,6 +298,7 @@ namespace MGE
 		MGE_VULKAN_SWAPCHAIN_OUT_OF_DATE = 0x4025,
 		MGE_VULKAN_PRESENT_FAILED = 0x4026,
 		MGE_VULKAN_LOAD_INSTANCE_FUNCTION_FAILED = 0x4027,
+		MGE_VULKAN_CREATE_DEBUG_UTILS_FAILED = 0x4028,
 
 		// VMA Specific statuses, range 0x4F00-0x4FFF
 		MGE_VMA_CREATE_ALLOCATOR_FAILED = 0x4F00,
@@ -311,8 +306,6 @@ namespace MGE
 	};
 
 #define MGE_ERROR(status) ((status) != MGE::MGE_SUCCESS)
-
-	constexpr size_t FRAMES_IN_FLIGHT = 2;
 }
 
 // Add support to printing MGE_STATUS using std::println and std::format
